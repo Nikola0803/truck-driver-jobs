@@ -364,13 +364,6 @@ export const CARRIERS: CarrierConfig[] = [
     defaultRouteType: "Regional",
   },
   {
-    name: "Saia Inc",
-    url: "https://jobs.saia.com/en/search?q=driver",
-    strategy: "schema-org",
-    defaultEquipment: "Dry Van",
-    defaultRouteType: "Regional",
-  },
-  {
     name: "ABF Freight",
     url: "https://www.abf.com/employment/driver-opportunities",
     strategy: "schema-org",

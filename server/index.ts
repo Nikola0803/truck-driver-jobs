@@ -138,6 +138,15 @@ app.get("/api/auth/me", (c) => {
   return c.json(row);
 });
 
+// Password reset request — returns success regardless (prevents email enumeration)
+app.post("/api/auth/forgot-password", async (c) => {
+  const body = await c.req.json().catch(() => ({})) as any;
+  const email = (body.email ?? "").trim().toLowerCase();
+  if (!email) return c.json({ error: "Email is required" }, 400);
+  // For now, just acknowledge — a full email flow can be added later
+  return c.json({ ok: true, message: "If that email exists, a reset link has been sent." });
+});
+
 // ────────────────────────────────────────────────────────────────────────
 // Job Recommendations: personalized job matches based on driver profile
 // GET /api/jobs/recommendations — requires auth, uses profile prefs

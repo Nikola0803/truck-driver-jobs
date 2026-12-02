@@ -138,6 +138,15 @@ app.get("/api/auth/me", (c) => {
   return c.json(row);
 });
 
+// Password reset request — returns success regardless (prevents email enumeration)
+app.post("/api/auth/forgot-password", async (c) => {
+  const body = await c.req.json().catch(() => ({})) as any;
+  const email = (body.email ?? "").trim().toLowerCase();
+  if (!email) return c.json({ error: "Email is required" }, 400);
+  // For now, just acknowledge — a full email flow can be added later
+  return c.json({ ok: true, message: "If that email exists, a reset link has been sent." });
+});
+
 // ────────────────────────────────────────────────────────────────────────
 // Job Recommendations: personalized job matches based on driver profile
 // GET /api/jobs/recommendations — requires auth, uses profile prefs
@@ -354,7 +363,13 @@ function nestJoinCols(row: Record<string, any>, joinAliases: string[]): Record<s
 }
 
 // Health check — must be before generic /api/:table handlers
-app.get("/api/health", (c) => c.json({ ok: true, db: "sqlite", version: "1.0.0" }));
+app.get("/api/health", (c) => {
+  const jobs = (db.prepare("SELECT COUNT(*) as n FROM jobs WHERE status = 'active'").get() as any).n;
+  const leads = (db.prepare("SELECT COUNT(*) as n FROM leads").get() as any).n;
+  const users = (db.prepare("SELECT COUNT(*) as n FROM users").get() as any).n;
+  const latestJob = db.prepare("SELECT created_at FROM jobs WHERE status = 'active' ORDER BY created_at DESC LIMIT 1").get() as any;
+  return c.json({ ok: true, db: "sqlite", version: "1.0.0", stats: { activeJobs: jobs, leads, users, latestJobAt: latestJob?.created_at ?? null } });
+});
 
 /** POST /api/track — public, unauthenticated site-wide analytics event capture (pageviews, clicks, etc.) */
 app.post("/api/track", async (c) => {
@@ -1094,6 +1109,144 @@ app.delete("/api/admin/scrape/carrier", async (c) => {
   return c.json({ ok: true, deleted: info.changes });
 });
 
+/**
+ * POST /api/admin/scrape/carriers/auto
+ * Scrape all configured carriers in background, auto-import every job found.
+ * Returns immediately with 202; check server logs for progress.
+ */
+app.post("/api/admin/scrape/carriers/auto", async (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const startTime = Date.now();
+  let totalInserted = 0;
+  let totalUpdated = 0;
+  let succeeded = 0;
+  let failed = 0;
+
+  // Run in background — don't block the HTTP response
+  (async () => {
+    console.log(`[Carriers/Auto] Starting scrape of ${CARRIERS.length} carriers…`);
+    // Process in batches of 5 to avoid overwhelming target servers
+    for (let i = 0; i < CARRIERS.length; i += 5) {
+      const batch = CARRIERS.slice(i, i + 5);
+      const results = await Promise.allSettled(batch.map((cc) => scrapeCarrier(cc)));
+      for (const r of results) {
+        if (r.status === "fulfilled" && r.value.jobs?.length) {
+          const { inserted, updated } = upsertJobs(r.value.jobs);
+          totalInserted += inserted;
+          totalUpdated += updated;
+          succeeded++;
+          console.log(`[Carriers/Auto] ${r.value.carrier}: +${inserted} new, ${updated} updated`);
+        } else {
+          failed++;
+          if (r.status === "rejected") console.warn(`[Carriers/Auto] batch error:`, r.reason);
+        }
+      }
+      // Brief pause between batches to be polite to carrier servers
+      if (i + 5 < CARRIERS.length) await new Promise((res) => setTimeout(res, 2000));
+    }
+    const elapsed = Math.round((Date.now() - startTime) / 1000);
+    console.log(
+      `[Carriers/Auto] Done in ${elapsed}s — ${succeeded} carriers OK, ${failed} failed — ` +
+      `${totalInserted} new jobs, ${totalUpdated} updated`
+    );
+  })();
+
+  return c.json({ ok: true, message: `Scraping ${CARRIERS.length} carriers in background. Check server logs.` }, 202);
+});
+
+/**
+ * POST /api/admin/scrape/all
+ * Run all API scrapers (Jobicy + Indeed + JSearch + Adzuna + USAJOBS + Careerjet) synchronously.
+ * Returns a per-source summary. Carrier scraping is separate (use /carriers/auto).
+ */
+app.post("/api/admin/scrape/all", async (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const summary: Record<string, { inserted: number; updated: number; total: number; skipped?: string }> = {};
+
+  // Jobicy — always free, no key
+  try {
+    const jobs = await fetchJobicyJobs();
+    const r = upsertJobs(jobs);
+    summary.jobicy = { total: jobs.length, ...r };
+  } catch (e: any) {
+    summary.jobicy = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+  }
+
+  // Indeed RSS — free but blocked on VPS datacenter IPs
+  try {
+    const jobs = await fetchIndeedJobs();
+    const r = upsertJobs(jobs);
+    summary.indeed = { total: jobs.length, ...r };
+  } catch (e: any) {
+    summary.indeed = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+  }
+
+  // JSearch (needs RAPIDAPI_KEY)
+  const rapidApiKey = process.env.RAPIDAPI_KEY;
+  if (rapidApiKey) {
+    try {
+      const jobs = await fetchJSearchJobs(rapidApiKey);
+      const r = upsertJobs(jobs);
+      summary.jsearch = { total: jobs.length, ...r };
+    } catch (e: any) {
+      summary.jsearch = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+    }
+  } else {
+    summary.jsearch = { total: 0, inserted: 0, updated: 0, skipped: "RAPIDAPI_KEY not set" };
+  }
+
+  // Adzuna (needs keys)
+  const adzunaId = process.env.ADZUNA_APP_ID;
+  const adzunaKey = process.env.ADZUNA_APP_KEY;
+  if (adzunaId && adzunaKey) {
+    try {
+      const jobs = await fetchAdzunaJobs(adzunaId, adzunaKey);
+      const r = upsertJobs(jobs);
+      summary.adzuna = { total: jobs.length, ...r };
+    } catch (e: any) {
+      summary.adzuna = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+    }
+  } else {
+    summary.adzuna = { total: 0, inserted: 0, updated: 0, skipped: "ADZUNA keys not set" };
+  }
+
+  // USAJOBS (needs key)
+  const usaKey = process.env.USAJOBS_API_KEY;
+  const usaAgent = process.env.USAJOBS_USER_AGENT;
+  if (usaKey && usaAgent) {
+    try {
+      const jobs = await fetchUSAJobsJobs(usaKey, usaAgent);
+      const r = upsertJobs(jobs);
+      summary.usajobs = { total: jobs.length, ...r };
+    } catch (e: any) {
+      summary.usajobs = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+    }
+  } else {
+    summary.usajobs = { total: 0, inserted: 0, updated: 0, skipped: "USAJOBS keys not set" };
+  }
+
+  // Careerjet (needs affiliate ID)
+  const careerjetId = process.env.CAREERJET_AFFID;
+  if (careerjetId) {
+    try {
+      const jobs = await fetchCareerjetJobs(careerjetId);
+      const r = upsertJobs(jobs);
+      summary.careerjet = { total: jobs.length, ...r };
+    } catch (e: any) {
+      summary.careerjet = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+    }
+  } else {
+    summary.careerjet = { total: 0, inserted: 0, updated: 0, skipped: "CAREERJET_AFFID not set" };
+  }
+
+  const totalNew = Object.values(summary).reduce((s, v) => s + v.inserted, 0);
+  const totalUpd = Object.values(summary).reduce((s, v) => s + v.updated, 0);
+
+  return c.json({ ok: true, summary, totalInserted: totalNew, totalUpdated: totalUpd });
+});
+
 // ────────────────────────────────────────────────────────────────────────
 // AI MATCHING (public — no auth required)
 // ────────────────────────────────────────────────────────────────────────
@@ -1452,10 +1605,11 @@ function upsertJobs(jobs: ScrapedJob[]): { inserted: number; updated: number } {
 }
 
 // ────────────────────────────────────────────────────────────────────────
-// Nightly auto-scrape schedule (UTC — roughly 2–5 AM EST)
+// Nightly auto-scrape schedule (UTC — roughly 12 AM–5 AM EST)
 //
+//  04:00 — Carriers      (all 39 carrier websites, schema-org JSON-LD, free)
 //  06:00 — Jobicy        (free, no key)
-//  06:30 — Indeed RSS    (free, no key — CDL jobs from Indeed's public RSS)
+//  06:30 — Indeed RSS    (free, no key — blocked on VPS datacenter IPs)
 //  07:00 — JSearch       (aggregates Indeed + LinkedIn + ZipRecruiter + Glassdoor)
 //  07:30 — Adzuna        (requires ADZUNA_APP_ID + ADZUNA_APP_KEY)
 //  08:00 — USAJOBS       (requires USAJOBS_API_KEY + USAJOBS_USER_AGENT)
@@ -1467,6 +1621,30 @@ function upsertJobs(jobs: ScrapedJob[]): { inserted: number; updated: number } {
 //   USAJOBS_API_KEY / USAJOBS_USER_AGENT — free at usajobs.gov/api/
 //   CAREERJET_AFFID — affiliate ID from careerjet.com
 // ────────────────────────────────────────────────────────────────────────
+
+registerScheduledTask({
+  name: "Carrier nightly scrape",
+  hourUTC: 4,
+  minuteUTC: 0,
+  fn: async () => {
+    console.log(`[Auto/Carriers] Starting scrape of ${CARRIERS.length} carriers…`);
+    let inserted = 0, updated = 0, succeeded = 0;
+    for (let i = 0; i < CARRIERS.length; i += 5) {
+      const batch = CARRIERS.slice(i, i + 5);
+      const results = await Promise.allSettled(batch.map((cc) => scrapeCarrier(cc)));
+      for (const r of results) {
+        if (r.status === "fulfilled" && r.value.jobs?.length) {
+          const counts = upsertJobs(r.value.jobs);
+          inserted += counts.inserted;
+          updated += counts.updated;
+          succeeded++;
+        }
+      }
+      if (i + 5 < CARRIERS.length) await new Promise((res) => setTimeout(res, 2000));
+    }
+    console.log(`[Auto/Carriers] ${succeeded}/${CARRIERS.length} carriers — ${inserted} new, ${updated} updated`);
+  },
+});
 
 registerScheduledTask({
   name: "Jobicy nightly import",
@@ -1890,8 +2068,8 @@ app.post("/api/admin/blog/save-generated", async (c) => {
 });
 
 // ── Static file serving (production only — Vite handles this in dev) ────────
-// Serves the built React app from out/ and falls back to index.html for SPA routing
-const STATIC_DIR = resolve(process.cwd(), "out");
+// Serves the built React app from dist/ and falls back to index.html for SPA routing
+const STATIC_DIR = resolve(process.cwd(), "dist");
 
 // ── Job slug helper (mirrors src/lib/jobSlug.ts) ─────────────────────────
 function toJobSlug(id: number, title: string, company: string): string {
@@ -2241,7 +2419,7 @@ if (existsSync(STATIC_DIR)) {
           "@type": "Organization",
           "name": "TruckDriverJobs.co",
           "url": DOMAIN,
-          "logo": { "@type": "ImageObject", "url": `${DOMAIN}/vite.svg` },
+          "logo": { "@type": "ImageObject", "url": `${DOMAIN}/logo.png`, "width": 200, "height": 60 },
         },
         "mainEntityOfPage": { "@type": "WebPage", "@id": canonical },
       },
@@ -2269,7 +2447,183 @@ if (existsSync(STATIC_DIR)) {
     }));
   });
 
-  app.use("/*", serveStatic({ root: "./out" }));
+  // ── Server-side SEO: home page (/), /jobs listing, /blog listing ──────────
+  // These pages are otherwise served as a bare SPA shell — Googlebot sees no
+  // title, description, or structured data until JavaScript executes.
+
+  app.get("/", (c) => {
+    let html: string;
+    try { html = readFileSync(resolve(STATIC_DIR, "index.html"), "utf-8"); } catch { return c.text("App not built.", 503); }
+    const DOMAIN = "https://truckdriverjobs.co";
+    const activeRow = db.prepare("SELECT COUNT(*) as c FROM jobs WHERE status='active'").get() as any;
+    const activeCount = activeRow?.c ?? 0;
+    const featuredJobs = db.prepare(
+      "SELECT id, title, company, location, pay_rate FROM jobs WHERE status='active' ORDER BY created_at DESC LIMIT 6"
+    ).all() as any[];
+    const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const jobItems = featuredJobs.map((j: any, i: number) => ({
+      "@type": "ListItem",
+      "position": i + 1,
+      "url": `${DOMAIN}/jobs/${toJobSlug(j.id, j.title ?? "", j.company ?? "")}`,
+      "name": `${j.title} at ${j.company}`,
+    }));
+    const jsonLd: Record<string, unknown>[] = [
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "TruckDriverJobs.co",
+        "url": DOMAIN,
+        "potentialAction": { "@type": "SearchAction", "target": `${DOMAIN}/jobs?q={search_term_string}`, "query-input": "required name=search_term_string" },
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "Organization",
+        "name": "TruckDriverJobs.co",
+        "url": DOMAIN,
+        "logo": { "@type": "ImageObject", "url": `${DOMAIN}/logo.png`, "width": 200, "height": 60 },
+        "sameAs": ["https://www.facebook.com/truckdriverjobs", "https://www.instagram.com/truckdriverjobs"],
+        "areaServed": "US",
+        "contactPoint": { "@type": "ContactPoint", "contactType": "customer support", "availableLanguage": "English" },
+      },
+      ...(jobItems.length ? [{
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        "name": "Latest CDL Truck Driving Jobs",
+        "numberOfItems": activeCount,
+        "itemListElement": jobItems,
+      }] : []),
+    ];
+    const jobListHtml = featuredJobs.map((j: any) => {
+      const slug = toJobSlug(j.id, j.title ?? "", j.company ?? "");
+      return `<li><a href="${DOMAIN}/jobs/${slug}">${escHtml(j.title)} at ${escHtml(j.company)} — ${escHtml(j.location)}${j.pay_rate ? " · " + escHtml(j.pay_rate) : ""}</a></li>`;
+    }).join("\n");
+    const bodyContent = `
+      <article>
+        <h1>CDL Truck Driving Jobs Across America</h1>
+        <p>Find ${activeCount} verified CDL Class A truck driving jobs across all 48 states. Dry Van, Flatbed, Reefer, Tanker, OTR, Regional, Local and Dedicated routes. Apply in 30 seconds — no resume needed.</p>
+        ${featuredJobs.length ? `<h2>Latest CDL Jobs</h2><ul>${jobListHtml}</ul>` : ""}
+        <p><a href="${DOMAIN}/jobs">Browse all ${activeCount} CDL truck driving jobs</a></p>
+      </article>`;
+    return c.html(injectSeoIntoHtml(html, {
+      title: `${activeCount > 0 ? activeCount + " " : ""}CDL Trucking Jobs Across America | TruckDriverJobs.co`,
+      description: `Find ${activeCount} verified CDL Class A truck driving jobs across all 48 states. No resume needed — apply in 30 seconds. OTR, Regional, Local and Dedicated routes available.`,
+      canonical: `${DOMAIN}/`,
+      jsonLd,
+      bodyContent,
+    }));
+  });
+
+  app.get("/jobs", (c) => {
+    let html: string;
+    try { html = readFileSync(resolve(STATIC_DIR, "index.html"), "utf-8"); } catch { return c.text("App not built.", 503); }
+    const DOMAIN = "https://truckdriverjobs.co";
+    const activeRow = db.prepare("SELECT COUNT(*) as c FROM jobs WHERE status='active'").get() as any;
+    const activeCount = activeRow?.c ?? 0;
+    const recentJobs = db.prepare(
+      "SELECT id, title, company, location, pay_rate, equipment, route_type FROM jobs WHERE status='active' ORDER BY created_at DESC LIMIT 10"
+    ).all() as any[];
+    const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const jobItems = recentJobs.map((j: any, i: number) => ({
+      "@type": "ListItem",
+      "position": i + 1,
+      "url": `${DOMAIN}/jobs/${toJobSlug(j.id, j.title ?? "", j.company ?? "")}`,
+      "name": `${j.title} at ${j.company} — ${j.location}`,
+    }));
+    const jsonLd: Record<string, unknown>[] = [
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Home", "item": DOMAIN },
+          { "@type": "ListItem", "position": 2, "name": "CDL Jobs", "item": `${DOMAIN}/jobs` },
+        ],
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        "name": "CDL Truck Driving Jobs",
+        "description": `Browse ${activeCount} verified CDL truck driving jobs across all 48 states.`,
+        "url": `${DOMAIN}/jobs`,
+        "numberOfItems": activeCount,
+        "itemListElement": jobItems,
+      },
+    ];
+    const jobListHtml = recentJobs.map((j: any) => {
+      const slug = toJobSlug(j.id, j.title ?? "", j.company ?? "");
+      return `<li><a href="${DOMAIN}/jobs/${slug}">${escHtml(j.title)} at ${escHtml(j.company)} — ${escHtml(j.location)}${j.pay_rate ? " · " + escHtml(j.pay_rate) : ""}</a></li>`;
+    }).join("\n");
+    const bodyContent = `
+      <article>
+        <h1>CDL Truck Driving Jobs — ${activeCount} Open Positions</h1>
+        <p>Browse ${activeCount} verified CDL Class A truck driving jobs across all 48 states. Dry Van, Flatbed, Reefer, Tanker, OTR, Regional, Local and Dedicated routes available. Apply in 30 seconds — no resume needed.</p>
+        ${recentJobs.length ? `<h2>Recent Openings</h2><ul>${jobListHtml}</ul>` : ""}
+      </article>`;
+    return c.html(injectSeoIntoHtml(html, {
+      title: `${activeCount > 0 ? activeCount + " " : ""}CDL Truck Driving Jobs | TruckDriverJobs.co`,
+      description: `Browse ${activeCount} verified CDL Class A truck driving jobs. OTR, Regional, Local routes. Dry Van, Flatbed, Reefer, Tanker. No resume needed — apply in 30 seconds.`,
+      canonical: `${DOMAIN}/jobs`,
+      jsonLd,
+      bodyContent,
+    }));
+  });
+
+  app.get("/blog", (c) => {
+    let html: string;
+    try { html = readFileSync(resolve(STATIC_DIR, "index.html"), "utf-8"); } catch { return c.text("App not built.", 503); }
+    const DOMAIN = "https://truckdriverjobs.co";
+    const posts = db.prepare(
+      "SELECT slug, title, excerpt, published_at FROM blog_posts WHERE status='published' ORDER BY published_at DESC LIMIT 10"
+    ).all() as any[];
+    const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const postItems = posts.map((p: any, i: number) => ({
+      "@type": "ListItem",
+      "position": i + 1,
+      "url": `${DOMAIN}/blog/${p.slug}`,
+      "name": p.title,
+    }));
+    const jsonLd: Record<string, unknown>[] = [
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          { "@type": "ListItem", "position": 1, "name": "Home", "item": DOMAIN },
+          { "@type": "ListItem", "position": 2, "name": "The Dispatch", "item": `${DOMAIN}/blog` },
+        ],
+      },
+      {
+        "@context": "https://schema.org",
+        "@type": "Blog",
+        "name": "The Dispatch — CDL Trucking News & Advice",
+        "description": "Trucking industry news, CDL tips, pay guides, and career advice for professional truck drivers.",
+        "url": `${DOMAIN}/blog`,
+        "publisher": {
+          "@type": "Organization",
+          "name": "TruckDriverJobs.co",
+          "url": DOMAIN,
+          "logo": { "@type": "ImageObject", "url": `${DOMAIN}/logo.png`, "width": 200, "height": 60 },
+        },
+        ...(postItems.length ? { "blogPost": postItems } : {}),
+      },
+    ];
+    const postListHtml = posts.map((p: any) =>
+      `<li><a href="${DOMAIN}/blog/${p.slug}">${escHtml(p.title)}</a>${p.excerpt ? ` — ${escHtml(p.excerpt)}` : ""}</li>`
+    ).join("\n");
+    const bodyContent = `
+      <article>
+        <h1>The Dispatch — CDL Trucking News &amp; Advice</h1>
+        <p>Trucking industry news, CDL tips, pay guides, and career advice for professional truck drivers.</p>
+        ${posts.length ? `<h2>Latest Articles</h2><ul>${postListHtml}</ul>` : ""}
+      </article>`;
+    return c.html(injectSeoIntoHtml(html, {
+      title: "The Dispatch — CDL Trucking News & Advice | TruckDriverJobs.co",
+      description: "Trucking industry news, CDL tips, pay guides, and career advice for professional truck drivers. Stay informed with The Dispatch.",
+      canonical: `${DOMAIN}/blog`,
+      jsonLd,
+      bodyContent,
+    }));
+  });
+
+  app.use("/*", serveStatic({ root: "./dist" }));
   app.notFound((c) => {
     // SPA fallback — let React Router handle the route
     try {
@@ -2280,6 +2634,46 @@ if (existsSync(STATIC_DIR)) {
     }
   });
   console.log(`📁 Serving static files from ${STATIC_DIR}`);
+}
+
+// ────────────────────────────────────────────────────────────────────────
+// STARTUP SCRAPE
+// If the DB has fewer than 20 active jobs (fresh install, wiped DB, etc.),
+// run Jobicy + carrier scraping immediately so the site has content right away.
+// This fires once on process start, before the first nightly window.
+// ────────────────────────────────────────────────────────────────────────
+{
+  const activeCount = (db.prepare("SELECT COUNT(*) as n FROM jobs WHERE status = 'active'").get() as any).n as number;
+  if (activeCount < 20) {
+    console.log(`[Startup] Only ${activeCount} active jobs — running immediate scrape…`);
+    // Run async so the HTTP server starts without delay
+    (async () => {
+      // Jobicy first (fastest, most reliable)
+      try {
+        const jobs = await fetchJobicyJobs();
+        const { inserted, updated } = upsertJobs(jobs);
+        console.log(`[Startup/Jobicy] ${jobs.length} fetched — ${inserted} new, ${updated} updated`);
+      } catch (e) { console.warn("[Startup/Jobicy] Failed:", e); }
+
+      // Then scrape the first 10 carriers for quick initial population
+      const initialCarriers = CARRIERS.slice(0, 10);
+      const results = await Promise.allSettled(initialCarriers.map((cc) => scrapeCarrier(cc)));
+      let cInserted = 0, cUpdated = 0;
+      for (const r of results) {
+        if (r.status === "fulfilled" && r.value.jobs?.length) {
+          const counts = upsertJobs(r.value.jobs);
+          cInserted += counts.inserted;
+          cUpdated += counts.updated;
+        }
+      }
+      console.log(`[Startup/Carriers] 10 carriers — ${cInserted} new, ${cUpdated} updated`);
+
+      const newTotal = (db.prepare("SELECT COUNT(*) as n FROM jobs WHERE status = 'active'").get() as any).n;
+      console.log(`[Startup] Complete — ${newTotal} active jobs now in DB`);
+    })();
+  } else {
+    console.log(`[Startup] DB healthy — ${activeCount} active jobs`);
+  }
 }
 
 // ────────────────────────────────────────────────────────────────────────

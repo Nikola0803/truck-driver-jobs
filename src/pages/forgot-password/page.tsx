@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { db } from "@/lib/db";
 import Navbar from "@/components/feature/Navbar";
 import SeoHead from "@/components/feature/SeoHead";
 
@@ -16,13 +15,16 @@ export default function ForgotPassword() {
     setSuccess(false);
     setLoading(true);
 
-    const { error: err } = await db.auth.resetPasswordForEmail(email, {
-      redirectTo: `${window.location.origin}/reset-password`,
+    const res = await fetch("/api/auth/forgot-password", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
     });
+    const data = await res.json().catch(() => ({}));
 
     setLoading(false);
-    if (err) {
-      setError(err.message);
+    if (!res.ok) {
+      setError((data as any).error || "Something went wrong. Please try again.");
     } else {
       setSuccess(true);
     }

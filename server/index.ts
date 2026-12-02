@@ -354,7 +354,13 @@ function nestJoinCols(row: Record<string, any>, joinAliases: string[]): Record<s
 }
 
 // Health check — must be before generic /api/:table handlers
-app.get("/api/health", (c) => c.json({ ok: true, db: "sqlite", version: "1.0.0" }));
+app.get("/api/health", (c) => {
+  const jobs = (db.prepare("SELECT COUNT(*) as n FROM jobs WHERE status = 'active'").get() as any).n;
+  const leads = (db.prepare("SELECT COUNT(*) as n FROM leads").get() as any).n;
+  const users = (db.prepare("SELECT COUNT(*) as n FROM users").get() as any).n;
+  const latestJob = db.prepare("SELECT created_at FROM jobs WHERE status = 'active' ORDER BY created_at DESC LIMIT 1").get() as any;
+  return c.json({ ok: true, db: "sqlite", version: "1.0.0", stats: { activeJobs: jobs, leads, users, latestJobAt: latestJob?.created_at ?? null } });
+});
 
 /** POST /api/track — public, unauthenticated site-wide analytics event capture (pageviews, clicks, etc.) */
 app.post("/api/track", async (c) => {
@@ -1094,6 +1100,144 @@ app.delete("/api/admin/scrape/carrier", async (c) => {
   return c.json({ ok: true, deleted: info.changes });
 });
 
+/**
+ * POST /api/admin/scrape/carriers/auto
+ * Scrape all configured carriers in background, auto-import every job found.
+ * Returns immediately with 202; check server logs for progress.
+ */
+app.post("/api/admin/scrape/carriers/auto", async (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const startTime = Date.now();
+  let totalInserted = 0;
+  let totalUpdated = 0;
+  let succeeded = 0;
+  let failed = 0;
+
+  // Run in background — don't block the HTTP response
+  (async () => {
+    console.log(`[Carriers/Auto] Starting scrape of ${CARRIERS.length} carriers…`);
+    // Process in batches of 5 to avoid overwhelming target servers
+    for (let i = 0; i < CARRIERS.length; i += 5) {
+      const batch = CARRIERS.slice(i, i + 5);
+      const results = await Promise.allSettled(batch.map((cc) => scrapeCarrier(cc)));
+      for (const r of results) {
+        if (r.status === "fulfilled" && r.value.jobs?.length) {
+          const { inserted, updated } = upsertJobs(r.value.jobs);
+          totalInserted += inserted;
+          totalUpdated += updated;
+          succeeded++;
+          console.log(`[Carriers/Auto] ${r.value.carrier}: +${inserted} new, ${updated} updated`);
+        } else {
+          failed++;
+          if (r.status === "rejected") console.warn(`[Carriers/Auto] batch error:`, r.reason);
+        }
+      }
+      // Brief pause between batches to be polite to carrier servers
+      if (i + 5 < CARRIERS.length) await new Promise((res) => setTimeout(res, 2000));
+    }
+    const elapsed = Math.round((Date.now() - startTime) / 1000);
+    console.log(
+      `[Carriers/Auto] Done in ${elapsed}s — ${succeeded} carriers OK, ${failed} failed — ` +
+      `${totalInserted} new jobs, ${totalUpdated} updated`
+    );
+  })();
+
+  return c.json({ ok: true, message: `Scraping ${CARRIERS.length} carriers in background. Check server logs.` }, 202);
+});
+
+/**
+ * POST /api/admin/scrape/all
+ * Run all API scrapers (Jobicy + Indeed + JSearch + Adzuna + USAJOBS + Careerjet) synchronously.
+ * Returns a per-source summary. Carrier scraping is separate (use /carriers/auto).
+ */
+app.post("/api/admin/scrape/all", async (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const summary: Record<string, { inserted: number; updated: number; total: number; skipped?: string }> = {};
+
+  // Jobicy — always free, no key
+  try {
+    const jobs = await fetchJobicyJobs();
+    const r = upsertJobs(jobs);
+    summary.jobicy = { total: jobs.length, ...r };
+  } catch (e: any) {
+    summary.jobicy = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+  }
+
+  // Indeed RSS — free but blocked on VPS datacenter IPs
+  try {
+    const jobs = await fetchIndeedJobs();
+    const r = upsertJobs(jobs);
+    summary.indeed = { total: jobs.length, ...r };
+  } catch (e: any) {
+    summary.indeed = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+  }
+
+  // JSearch (needs RAPIDAPI_KEY)
+  const rapidApiKey = process.env.RAPIDAPI_KEY;
+  if (rapidApiKey) {
+    try {
+      const jobs = await fetchJSearchJobs(rapidApiKey);
+      const r = upsertJobs(jobs);
+      summary.jsearch = { total: jobs.length, ...r };
+    } catch (e: any) {
+      summary.jsearch = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+    }
+  } else {
+    summary.jsearch = { total: 0, inserted: 0, updated: 0, skipped: "RAPIDAPI_KEY not set" };
+  }
+
+  // Adzuna (needs keys)
+  const adzunaId = process.env.ADZUNA_APP_ID;
+  const adzunaKey = process.env.ADZUNA_APP_KEY;
+  if (adzunaId && adzunaKey) {
+    try {
+      const jobs = await fetchAdzunaJobs(adzunaId, adzunaKey);
+      const r = upsertJobs(jobs);
+      summary.adzuna = { total: jobs.length, ...r };
+    } catch (e: any) {
+      summary.adzuna = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+    }
+  } else {
+    summary.adzuna = { total: 0, inserted: 0, updated: 0, skipped: "ADZUNA keys not set" };
+  }
+
+  // USAJOBS (needs key)
+  const usaKey = process.env.USAJOBS_API_KEY;
+  const usaAgent = process.env.USAJOBS_USER_AGENT;
+  if (usaKey && usaAgent) {
+    try {
+      const jobs = await fetchUSAJobsJobs(usaKey, usaAgent);
+      const r = upsertJobs(jobs);
+      summary.usajobs = { total: jobs.length, ...r };
+    } catch (e: any) {
+      summary.usajobs = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+    }
+  } else {
+    summary.usajobs = { total: 0, inserted: 0, updated: 0, skipped: "USAJOBS keys not set" };
+  }
+
+  // Careerjet (needs affiliate ID)
+  const careerjetId = process.env.CAREERJET_AFFID;
+  if (careerjetId) {
+    try {
+      const jobs = await fetchCareerjetJobs(careerjetId);
+      const r = upsertJobs(jobs);
+      summary.careerjet = { total: jobs.length, ...r };
+    } catch (e: any) {
+      summary.careerjet = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+    }
+  } else {
+    summary.careerjet = { total: 0, inserted: 0, updated: 0, skipped: "CAREERJET_AFFID not set" };
+  }
+
+  const totalNew = Object.values(summary).reduce((s, v) => s + v.inserted, 0);
+  const totalUpd = Object.values(summary).reduce((s, v) => s + v.updated, 0);
+
+  return c.json({ ok: true, summary, totalInserted: totalNew, totalUpdated: totalUpd });
+});
+
 // ────────────────────────────────────────────────────────────────────────
 // AI MATCHING (public — no auth required)
 // ────────────────────────────────────────────────────────────────────────
@@ -1452,10 +1596,11 @@ function upsertJobs(jobs: ScrapedJob[]): { inserted: number; updated: number } {
 }
 
 // ────────────────────────────────────────────────────────────────────────
-// Nightly auto-scrape schedule (UTC — roughly 2–5 AM EST)
+// Nightly auto-scrape schedule (UTC — roughly 12 AM–5 AM EST)
 //
+//  04:00 — Carriers      (all 39 carrier websites, schema-org JSON-LD, free)
 //  06:00 — Jobicy        (free, no key)
-//  06:30 — Indeed RSS    (free, no key — CDL jobs from Indeed's public RSS)
+//  06:30 — Indeed RSS    (free, no key — blocked on VPS datacenter IPs)
 //  07:00 — JSearch       (aggregates Indeed + LinkedIn + ZipRecruiter + Glassdoor)
 //  07:30 — Adzuna        (requires ADZUNA_APP_ID + ADZUNA_APP_KEY)
 //  08:00 — USAJOBS       (requires USAJOBS_API_KEY + USAJOBS_USER_AGENT)
@@ -1467,6 +1612,30 @@ function upsertJobs(jobs: ScrapedJob[]): { inserted: number; updated: number } {
 //   USAJOBS_API_KEY / USAJOBS_USER_AGENT — free at usajobs.gov/api/
 //   CAREERJET_AFFID — affiliate ID from careerjet.com
 // ────────────────────────────────────────────────────────────────────────
+
+registerScheduledTask({
+  name: "Carrier nightly scrape",
+  hourUTC: 4,
+  minuteUTC: 0,
+  fn: async () => {
+    console.log(`[Auto/Carriers] Starting scrape of ${CARRIERS.length} carriers…`);
+    let inserted = 0, updated = 0, succeeded = 0;
+    for (let i = 0; i < CARRIERS.length; i += 5) {
+      const batch = CARRIERS.slice(i, i + 5);
+      const results = await Promise.allSettled(batch.map((cc) => scrapeCarrier(cc)));
+      for (const r of results) {
+        if (r.status === "fulfilled" && r.value.jobs?.length) {
+          const counts = upsertJobs(r.value.jobs);
+          inserted += counts.inserted;
+          updated += counts.updated;
+          succeeded++;
+        }
+      }
+      if (i + 5 < CARRIERS.length) await new Promise((res) => setTimeout(res, 2000));
+    }
+    console.log(`[Auto/Carriers] ${succeeded}/${CARRIERS.length} carriers — ${inserted} new, ${updated} updated`);
+  },
+});
 
 registerScheduledTask({
   name: "Jobicy nightly import",
@@ -2456,6 +2625,46 @@ if (existsSync(STATIC_DIR)) {
     }
   });
   console.log(`📁 Serving static files from ${STATIC_DIR}`);
+}
+
+// ────────────────────────────────────────────────────────────────────────
+// STARTUP SCRAPE
+// If the DB has fewer than 20 active jobs (fresh install, wiped DB, etc.),
+// run Jobicy + carrier scraping immediately so the site has content right away.
+// This fires once on process start, before the first nightly window.
+// ────────────────────────────────────────────────────────────────────────
+{
+  const activeCount = (db.prepare("SELECT COUNT(*) as n FROM jobs WHERE status = 'active'").get() as any).n as number;
+  if (activeCount < 20) {
+    console.log(`[Startup] Only ${activeCount} active jobs — running immediate scrape…`);
+    // Run async so the HTTP server starts without delay
+    (async () => {
+      // Jobicy first (fastest, most reliable)
+      try {
+        const jobs = await fetchJobicyJobs();
+        const { inserted, updated } = upsertJobs(jobs);
+        console.log(`[Startup/Jobicy] ${jobs.length} fetched — ${inserted} new, ${updated} updated`);
+      } catch (e) { console.warn("[Startup/Jobicy] Failed:", e); }
+
+      // Then scrape the first 10 carriers for quick initial population
+      const initialCarriers = CARRIERS.slice(0, 10);
+      const results = await Promise.allSettled(initialCarriers.map((cc) => scrapeCarrier(cc)));
+      let cInserted = 0, cUpdated = 0;
+      for (const r of results) {
+        if (r.status === "fulfilled" && r.value.jobs?.length) {
+          const counts = upsertJobs(r.value.jobs);
+          cInserted += counts.inserted;
+          cUpdated += counts.updated;
+        }
+      }
+      console.log(`[Startup/Carriers] 10 carriers — ${cInserted} new, ${cUpdated} updated`);
+
+      const newTotal = (db.prepare("SELECT COUNT(*) as n FROM jobs WHERE status = 'active'").get() as any).n;
+      console.log(`[Startup] Complete — ${newTotal} active jobs now in DB`);
+    })();
+  } else {
+    console.log(`[Startup] DB healthy — ${activeCount} active jobs`);
+  }
 }
 
 // ────────────────────────────────────────────────────────────────────────

@@ -1472,12 +1472,18 @@ app.get("/sitemap.xml", (c) => {
     { loc: `${DOMAIN}/match`, priority: "0.8", changefreq: "monthly" },
     { loc: `${DOMAIN}/blog`, priority: "0.7", changefreq: "weekly" },
     { loc: `${DOMAIN}/privacy`, priority: "0.3", changefreq: "yearly" },
+    // Programmatic SEO — route type pages (highest search intent)
+    { loc: `${DOMAIN}/cdl-jobs/otr`,       priority: "0.9", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/regional`,  priority: "0.9", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/local`,     priority: "0.9", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/dedicated`, priority: "0.9", changefreq: "daily" },
     // Programmatic SEO — equipment pages
-    { loc: `${DOMAIN}/cdl-jobs/dry-van`,  priority: "0.85", changefreq: "daily" },
-    { loc: `${DOMAIN}/cdl-jobs/flatbed`,  priority: "0.85", changefreq: "daily" },
-    { loc: `${DOMAIN}/cdl-jobs/reefer`,   priority: "0.85", changefreq: "daily" },
-    { loc: `${DOMAIN}/cdl-jobs/tanker`,   priority: "0.85", changefreq: "daily" },
-    // Programmatic SEO — state pages
+    { loc: `${DOMAIN}/cdl-jobs/dry-van`,   priority: "0.85", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/flatbed`,   priority: "0.85", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/reefer`,    priority: "0.85", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/tanker`,    priority: "0.85", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/step-deck`, priority: "0.85", changefreq: "daily" },
+    // Programmatic SEO — state pages (original 19)
     { loc: `${DOMAIN}/cdl-jobs/texas`,          priority: "0.8", changefreq: "daily" },
     { loc: `${DOMAIN}/cdl-jobs/florida`,         priority: "0.8", changefreq: "daily" },
     { loc: `${DOMAIN}/cdl-jobs/georgia`,         priority: "0.8", changefreq: "daily" },
@@ -1497,6 +1503,22 @@ app.get("/sitemap.xml", (c) => {
     { loc: `${DOMAIN}/cdl-jobs/new-york`,        priority: "0.8", changefreq: "daily" },
     { loc: `${DOMAIN}/cdl-jobs/maryland`,        priority: "0.8", changefreq: "daily" },
     { loc: `${DOMAIN}/cdl-jobs/louisiana`,       priority: "0.8", changefreq: "daily" },
+    // Programmatic SEO — state pages (new: 15 additional states)
+    { loc: `${DOMAIN}/cdl-jobs/michigan`,    priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/missouri`,    priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/arizona`,     priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/colorado`,    priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/minnesota`,   priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/kentucky`,    priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/iowa`,        priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/kansas`,      priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/arkansas`,    priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/oklahoma`,    priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/nevada`,      priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/washington`,  priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/utah`,        priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/nebraska`,    priority: "0.8", changefreq: "daily" },
+    { loc: `${DOMAIN}/cdl-jobs/oregon`,      priority: "0.8", changefreq: "daily" },
   ];
 
   // Only index jobs that have a real description (≥200 chars) AND were posted in the last 30 days.

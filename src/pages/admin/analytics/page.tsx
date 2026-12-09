@@ -83,10 +83,13 @@ export default function AnalyticsPage() {
         const ago30 = new Date(now); ago30.setDate(now.getDate() - 30);
         const ago7 = new Date(now); ago7.setDate(now.getDate() - 7);
 
+        const token = localStorage.getItem("tdj_token");
+        const authHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+
         const [jobsRes, activeRes, leadsRes, blogRes] = await Promise.all([
           fetch("/api/jobs?count=exact&head=true"),
           fetch("/api/jobs?status=eq.active&count=exact&head=true"),
-          fetch("/api/leads?order=created_at.desc&limit=100"),
+          fetch("/api/admin/leads", { headers: authHeaders }),
           db.from("blog_posts").select("id, slug, title, category, published_at, featured").order("published_at", { ascending: false }),
         ]);
 

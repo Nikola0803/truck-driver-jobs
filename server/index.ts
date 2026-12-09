@@ -18,6 +18,8 @@ import { registerScheduledTask } from "./scheduler.js";
 import { fetchCareerjetJobs } from "./scrapers/careerjet.js";
 import { fetchJSearchJobs } from "./scrapers/jsearch.js";
 import { fetchIndeedJobs } from "./scrapers/indeed-rss.js";
+import { fetchJobDataLakeJobs } from "./scrapers/jobdatalake.js";
+import { fetchSerpApiJobs } from "./scrapers/serpapi.js";
 import type { ScrapedJob } from "./scrapers/types.js";
 import {
   sendAdminLeadAlert,
@@ -781,7 +783,7 @@ app.post("/api/admin/scrape/adzuna", async (c) => {
       if (existing) {
         db.prepare(
           `UPDATE jobs SET route_type=?, equipment=?, home_time=?, description=?,
-           pay_rate=?, pay_period=?, source_url=?, scraped_at=?, updated_at=? WHERE id=?`
+           pay_rate=?, pay_period=?, source_url=?, status='active', scraped_at=?, updated_at=? WHERE id=?`
         ).run(
           row.route_type, row.equipment, row.home_time, row.description,
           row.pay_rate, row.pay_period, row.source_url, now, now, existing.id
@@ -846,6 +848,38 @@ app.post("/api/admin/scrape/jobicy", async (c) => {
   }
 });
 
+/** POST /api/admin/scrape/jobdatalake — fetch jobs from JobDataLake API */
+app.post("/api/admin/scrape/jobdatalake", async (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+  const apiKey = process.env.JOBDATALAKE_API_KEY;
+  if (!apiKey) return c.json({ message: "JOBDATALAKE_API_KEY not set in environment variables" }, 500);
+  const { import: doImport = false } = await c.req.json().catch(() => ({}));
+  try {
+    const jobs = await fetchJobDataLakeJobs(apiKey);
+    if (!doImport) return c.json({ jobs, count: jobs.length });
+    const { inserted, updated } = upsertJobs(jobs);
+    return c.json({ ok: true, total: jobs.length, inserted, updated });
+  } catch (e: any) {
+    return c.json({ message: e?.message ?? "JobDataLake fetch failed" }, 500);
+  }
+});
+
+/** POST /api/admin/scrape/serpapi — fetch jobs from SerpApi Google Jobs */
+app.post("/api/admin/scrape/serpapi", async (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+  const apiKey = process.env.SERPAPI_KEY;
+  if (!apiKey) return c.json({ message: "SERPAPI_KEY not set in environment variables" }, 500);
+  const { import: doImport = false } = await c.req.json().catch(() => ({}));
+  try {
+    const jobs = await fetchSerpApiJobs(apiKey);
+    if (!doImport) return c.json({ jobs, count: jobs.length });
+    const { inserted, updated } = upsertJobs(jobs);
+    return c.json({ ok: true, total: jobs.length, inserted, updated });
+  } catch (e: any) {
+    return c.json({ message: e?.message ?? "SerpApi fetch failed" }, 500);
+  }
+});
+
 /** POST /api/admin/scrape/usajobs — fetch federal CDL/driving jobs from USAJOBS */
 app.post("/api/admin/scrape/usajobs", async (c) => {
   const denied = requireAdmin(c); if (denied) return denied;
@@ -898,7 +932,7 @@ app.post("/api/admin/scrape/usajobs", async (c) => {
       if (existing) {
         db.prepare(
           `UPDATE jobs SET route_type=?, equipment=?, description=?,
-           pay_rate=?, pay_period=?, source_url=?, scraped_at=?, updated_at=? WHERE id=?`
+           pay_rate=?, pay_period=?, source_url=?, status='active', scraped_at=?, updated_at=? WHERE id=?`
         ).run(
           row.route_type, row.equipment, row.description,
           row.pay_rate, row.pay_period, row.source_url, now, now, existing.id
@@ -1071,7 +1105,7 @@ app.post("/api/admin/scrape/import", async (c) => {
         UPDATE jobs SET
           route_type=?, equipment=?, pay_rate=?, pay_period=?, description=?,
           benefits=?, requirements=?, source_url=?, external_apply_url=?,
-          scraped_at=?, updated_at=?
+          status='active', scraped_at=?, updated_at=?
         WHERE id=?
       `).run(
         row.route_type, row.equipment, row.pay_rate, row.pay_period,
@@ -1239,6 +1273,34 @@ app.post("/api/admin/scrape/all", async (c) => {
     }
   } else {
     summary.careerjet = { total: 0, inserted: 0, updated: 0, skipped: "CAREERJET_AFFID not set" };
+  }
+
+  // JobDataLake (needs JOBDATALAKE_API_KEY)
+  const jdlKey = process.env.JOBDATALAKE_API_KEY;
+  if (jdlKey) {
+    try {
+      const jobs = await fetchJobDataLakeJobs(jdlKey);
+      const r = upsertJobs(jobs);
+      summary.jobdatalake = { total: jobs.length, ...r };
+    } catch (e: any) {
+      summary.jobdatalake = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+    }
+  } else {
+    summary.jobdatalake = { total: 0, inserted: 0, updated: 0, skipped: "JOBDATALAKE_API_KEY not set" };
+  }
+
+  // SerpApi Google Jobs (needs SERPAPI_KEY)
+  const serpKey = process.env.SERPAPI_KEY;
+  if (serpKey) {
+    try {
+      const jobs = await fetchSerpApiJobs(serpKey);
+      const r = upsertJobs(jobs);
+      summary.serpapi = { total: jobs.length, ...r };
+    } catch (e: any) {
+      summary.serpapi = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+    }
+  } else {
+    summary.serpapi = { total: 0, inserted: 0, updated: 0, skipped: "SERPAPI_KEY not set" };
   }
 
   const totalNew = Object.values(summary).reduce((s, v) => s + v.inserted, 0);
@@ -1611,7 +1673,7 @@ function upsertJobs(jobs: ScrapedJob[]): { inserted: number; updated: number } {
     if (existing) {
       db.prepare(
         `UPDATE jobs SET route_type=?, equipment=?, home_time=?, description=?,
-         pay_rate=?, pay_period=?, source_url=?, scraped_at=?, updated_at=? WHERE id=?`
+         pay_rate=?, pay_period=?, source_url=?, status='active', scraped_at=?, updated_at=? WHERE id=?`
       ).run(row.route_type, row.equipment, row.home_time, row.description,
             row.pay_rate, row.pay_period, row.source_url, now, now, existing.id);
       updated++;

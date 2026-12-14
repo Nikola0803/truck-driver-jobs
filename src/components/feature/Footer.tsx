@@ -43,7 +43,7 @@ export default function Footer() {
             <ul className="mt-3 space-y-2">
               <li className="text-sm text-brand-text">
                 <i className="ri-phone-line mr-2 text-brand-orange" />
-                (855) 555-TRUCK
+                <a href="tel:+15412165007" className="hover:text-brand-orange">+1 (541) 216-5007</a>
               </li>
               <li className="text-sm text-brand-text">
                 <i className="ri-mail-line mr-2 text-brand-orange" />

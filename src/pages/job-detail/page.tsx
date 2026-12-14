@@ -133,6 +133,8 @@ export default function JobDetail() {
     setApplyOpen(false);
   };
 
+  const isExpired = !!job.status && job.status !== "active";
+
   const highlights = [
     { icon: "ri-map-pin-line", label: "Route Type", value: job.routeType },
     { icon: "ri-truck-line", label: "Equipment", value: job.equipment },
@@ -143,8 +145,12 @@ export default function JobDetail() {
   return (
     <div className="min-h-screen bg-brand-bg font-sans text-brand-text">
       <SeoHead
-        title={`${job.title} at ${job.company}`}
-        description={`${job.title} at ${job.company} in ${job.location}. ${job.routeType} route, ${job.equipment} equipment, ${job.homeTime} home time. ${job.description.slice(0, 150)}`}
+        title={isExpired ? `${job.title} at ${job.company} (Position Filled)` : `${job.title} at ${job.company}`}
+        description={
+          isExpired
+            ? `This ${job.title} position at ${job.company} in ${job.location} has been filled. Browse similar open CDL driving jobs on TruckDriverJobs.co.`
+            : `${job.title} at ${job.company} in ${job.location}. ${job.routeType} route, ${job.equipment} equipment, ${job.homeTime} home time. ${job.description.slice(0, 150)}`
+        }
         keywords={`CDL job, trucking job, ${job.equipment}, ${job.routeType}, ${job.location}, Class A CDL, ${job.company}`}
         canonicalUrl={`${SITE_URL}/jobs/${job.slug}`}
         jsonLd={[
@@ -215,6 +221,15 @@ export default function JobDetail() {
         >
           <i className="ri-arrow-left-line" /> Back to all jobs
         </button>
+
+        {isExpired && (
+          <div className="mb-6 flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
+            <i className="ri-information-line text-xl text-amber-600" />
+            <p className="text-sm font-medium text-amber-800">
+              This position has been filled and is no longer accepting applications. See similar open jobs below.
+            </p>
+          </div>
+        )}
 
         <div className="grid gap-8 lg:grid-cols-[1fr_360px]">
           {/* LEFT COLUMN */}
@@ -349,14 +364,14 @@ export default function JobDetail() {
               <div className="mt-5 flex gap-2">
                 <button
                   onClick={() => setApplyOpen(true)}
-                  disabled={applied}
+                  disabled={applied || isExpired}
                   className={`flex-1 rounded-lg py-4 text-sm font-bold uppercase tracking-wide transition-colors ${
-                    applied
-                      ? "border border-green-200 bg-green-50 text-green-600 cursor-default"
+                    applied || isExpired
+                      ? "border border-brand-border bg-brand-bg text-brand-text-muted cursor-default"
                       : "bg-brand-orange text-white hover:bg-brand-orange-hover"
                   }`}
                 >
-                  {applied ? "Applied" : "Quick Apply (30 Sec)"}
+                  {isExpired ? "Position Filled" : applied ? "Applied" : "Quick Apply (30 Sec)"}
                 </button>
                 <button
                   onClick={handleSave}
@@ -432,7 +447,7 @@ export default function JobDetail() {
                       Call a Recruiter
                     </p>
                     <p className="text-xs text-brand-text-secondary">
-                      (855) 555-TRUCK
+                      <a href="tel:+15412165007" className="hover:text-brand-orange">+1 (541) 216-5007</a>
                     </p>
                   </div>
                 </div>

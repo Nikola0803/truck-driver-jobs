@@ -98,7 +98,7 @@ export default function Home() {
             "foundingDate": "2016",
             "contactPoint": {
               "@type": "ContactPoint",
-              "telephone": "+1-855-555-8785",
+              "telephone": "+1-541-216-5007",
               "contactType": "customer service",
               "areaServed": "US",
               "availableLanguage": ["English", "Spanish", "Serbian", "Croatian", "Bosnian"]

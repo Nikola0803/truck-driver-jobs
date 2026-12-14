@@ -2015,7 +2015,7 @@ if (existsSync(STATIC_DIR)) {
     if (!job) {
       return c.html(
         html.replace(/<title>[^<]*<\/title>/, "<title>Job Not Found | TruckDriverJobs.co</title>")
-            .replace("</head>", `<meta name="robots" content="noindex,follow" />\n</head>`),
+            .replace(/<meta name="robots" content="[^"]*" \/>/, `<meta name="robots" content="noindex,follow" />`),
         404
       );
     }
@@ -2241,7 +2241,7 @@ if (existsSync(STATIC_DIR)) {
     if (!post) {
       return c.html(
         html.replace(/<title>[^<]*<\/title>/, "<title>Post Not Found | TruckDriverJobs.co</title>")
-            .replace("</head>", `<meta name="robots" content="noindex,follow" />\n</head>`),
+            .replace(/<meta name="robots" content="[^"]*" \/>/, `<meta name="robots" content="noindex,follow" />`),
         404
       );
     }

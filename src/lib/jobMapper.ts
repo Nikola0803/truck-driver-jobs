@@ -23,6 +23,7 @@ export function dbJobToJob(row: Record<string, any>): Job {
     badge: row.badge ?? undefined,
     postedAt: row.created_at ? timeAgo(row.created_at) : "Recently",
     createdAt: row.created_at ?? null,
+    status: row.status ?? "active",
     // Aggregation fields
     isAggregated: !!row.is_aggregated,
     sourceCarrier: row.source_carrier ?? undefined,

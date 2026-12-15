@@ -2268,7 +2268,7 @@ if (existsSync(STATIC_DIR)) {
 
     // Fetch job — including pay and location fields for rich JSON-LD
     const job = isNaN(id) ? null : db.prepare(
-      "SELECT id, title, company, location, city, state, route_type, equipment, home_time, description, pay_rate, pay_period, created_at, status FROM jobs WHERE id = ?"
+      "SELECT id, title, company, location, city, state, route_type, equipment, home_time, description, pay_rate, pay_period, created_at, updated_at, status FROM jobs WHERE id = ?"
     ).get(id) as any;
 
     const DOMAIN = "https://truckdriverjobs.co";
@@ -2282,33 +2282,40 @@ if (existsSync(STATIC_DIR)) {
       );
     }
 
-    // 301 redirect expired/inactive jobs to a relevant search instead of a dead page
-    if (job.status !== "active") {
-      const params = new URLSearchParams();
-      if (job.route_type) params.set("route_type", job.route_type);
-      if (job.equipment) params.set("equipment", job.equipment);
-      const qs = params.toString();
-      return c.redirect(`${DOMAIN}/jobs${qs ? "?" + qs : ""}`, 301);
-    }
-
     const jobSlug = toJobSlug(job.id, job.title ?? "", job.company ?? "");
+    const isExpired = job.status !== "active";
     const canonical = `${DOMAIN}/jobs/${jobSlug}`;
-    const titleText = `${job.title} at ${job.company}`;
-    const descText = [
-      `${job.title} at ${job.company} in ${job.location}.`,
-      job.route_type ? `${job.route_type} route.` : "",
-      job.equipment ? `${job.equipment} equipment.` : "",
-      job.home_time ? `${job.home_time} home time.` : "",
-      "Apply in 30 seconds — no resume needed.",
-    ].filter(Boolean).join(" ");
+    const titleText = isExpired
+      ? `${job.title} at ${job.company} (Position Filled)`
+      : `${job.title} at ${job.company}`;
+    const descText = isExpired
+      ? `This ${job.title} position at ${job.company} in ${job.location} has been filled. Browse similar open CDL driving jobs on TruckDriverJobs.co.`
+      : [
+          `${job.title} at ${job.company} in ${job.location}.`,
+          job.route_type ? `${job.route_type} route.` : "",
+          job.equipment ? `${job.equipment} equipment.` : "",
+          job.home_time ? `${job.home_time} home time.` : "",
+          "Apply in 30 seconds — no resume needed.",
+        ].filter(Boolean).join(" ");
 
     // Plain-text description for JSON-LD (strip HTML tags if present)
     const plainDesc = job.description ? stripHtml(job.description) : descText;
 
-    // validThrough: 45 days from posting (jobs auto-expire after 45 days)
+    // validThrough: 45 days from posting (jobs auto-expire after 45 days). For
+    // an expired job, report the real (past) expiry date instead — Google
+    // treats a JobPosting with a past validThrough as filled, not misleading.
     const datePosted = (job.created_at ?? new Date().toISOString()).split("T")[0];
     const postedMs = job.created_at ? new Date(job.created_at).getTime() : Date.now();
-    const validThrough = new Date(postedMs + 45 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
+    const validThrough = isExpired
+      ? new Date(job.updated_at ?? Date.now()).toISOString().split("T")[0]
+      : new Date(postedMs + 45 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
+
+    // Similar still-open jobs to funnel link equity/users once a posting fills
+    const similarJobs = isExpired
+      ? (db.prepare(
+          "SELECT id, title, company, location, pay_rate FROM jobs WHERE status='active' AND (equipment = ? OR state = ?) AND id != ? ORDER BY created_at DESC LIMIT 4"
+        ).all(job.equipment, job.state, job.id) as any[])
+      : [];
 
     // Parse city/state — prefer explicit columns, fall back to splitting location string
     const cityName: string = job.city ?? (job.location?.split(",")[0]?.trim() ?? job.location ?? "");
@@ -2337,6 +2344,8 @@ if (existsSync(STATIC_DIR)) {
       "directApply": true,
     };
 
+    if (isExpired) jsonLdJob["jobImmediateStart"] = false;
+
     // Add baseSalary if pay rate is available
     if (job.pay_rate) {
       const unitText = (() => {
@@ -2363,7 +2372,32 @@ if (existsSync(STATIC_DIR)) {
       ? `<p><strong>Pay:</strong> ${escHtml(job.pay_rate)}${job.pay_period ? " / " + escHtml(job.pay_period) : ""}</p>`
       : "";
     const tags = [job.route_type, job.equipment, job.home_time].filter(Boolean).map(escHtml);
-    const bodyContent = `
+    const similarJobsHtml = similarJobs.map((j: any) => {
+      const simSlug = toJobSlug(j.id, j.title ?? "", j.company ?? "");
+      return `<li><a href="${DOMAIN}/jobs/${simSlug}">${escHtml(j.title)} at ${escHtml(j.company)} — ${escHtml(j.location)}${j.pay_rate ? " · " + escHtml(j.pay_rate) : ""}</a></li>`;
+    }).join("\n");
+
+    // Expired jobs stay live at a 200 with the original content preserved
+    // (instead of 301-redirecting to a generic search page), so the URL keeps
+    // its crawl history and link equity instead of being dropped from the
+    // index on re-crawl. This mirrors how Indeed/ZipRecruiter handle filled
+    // postings.
+    const bodyContent = isExpired
+      ? `
+      <article>
+        <h1>${escHtml(job.title)} at ${escHtml(job.company)} (Position Filled)</h1>
+        <p><strong>Location:</strong> ${escHtml(job.location)}</p>
+        <p><em>This position is no longer accepting applications.</em></p>
+        ${tags.length ? `<p>${tags.join(" · ")}</p>` : ""}
+        <section>
+          <h2>Original Job Description</h2>
+          <p>${escHtml(plainDesc)}</p>
+        </section>
+        ${similarJobs.length ? `<h2>Similar Open Positions</h2><ul>${similarJobsHtml}</ul>` : ""}
+        <p>Posted: ${datePosted} · Filled: ${validThrough}</p>
+        <p><a href="${DOMAIN}/jobs">Browse all open CDL truck driving jobs</a></p>
+      </article>`
+      : `
       <article>
         <h1>${escHtml(job.title)} at ${escHtml(job.company)}</h1>
         <p><strong>Location:</strong> ${escHtml(job.location)}</p>

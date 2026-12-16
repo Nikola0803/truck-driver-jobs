@@ -41,17 +41,36 @@ const findByKey = db.prepare(
   "SELECT id, is_aggregated FROM jobs WHERE dedupe_key = ? ORDER BY is_aggregated ASC, id ASC"
 );
 
+// Category and CDL class are worked out from the title and description on every save.
+export function detectCategory(title: string, description?: string | null): string {
+  const t = (title + " " + (description ?? "")).toLowerCase();
+  if (/dispatch|coordinator|freight broker|logistics coordinator|load planner/.test(t)) return "Dispatch";
+  if (/mechanic|technician|maintenance|lube|service tech|diesel tech|eld tech|telematics|fleet tech/.test(t)) return "Maintenance";
+  if (/eld|electronic log|telematics|compliance spec|dot compliance/.test(t)) return "ELD Support";
+  return "CDL Driving";
+}
+
+export function detectCdlClass(title: string, description?: string | null): string {
+  const t = (title + " " + (description ?? "")).toLowerCase();
+  if (/cdl[\s-]?a\b|class a\b|class-a/.test(t)) return "A";
+  if (/cdl[\s-]?b\b|class b\b|class-b/.test(t)) return "B";
+  if (/cdl[\s-]?c\b|class c\b|class-c/.test(t)) return "C";
+  if (/no cdl|non-cdl|cdl not required|cdl preferred/.test(t)) return "Non-CDL";
+  if (/cdl/.test(t)) return "A"; // default CDL mention means Class A
+  return "Non-CDL";
+}
+
 const insertJob = db.prepare(`
   INSERT INTO jobs (
     title, company, location, city, state, route_type, equipment, experience_required,
     home_time, description, pay_rate, pay_period, benefits, requirements,
     source_url, source_carrier, external_apply_url,
-    is_aggregated, scraped_at, status, dedupe_key, created_at, updated_at
+    is_aggregated, scraped_at, status, dedupe_key, category, cdl_class, created_at, updated_at
   ) VALUES (
     @title, @company, @location, @city, @state, @route_type, @equipment, @experience_required,
     @home_time, @description, @pay_rate, @pay_period, @benefits, @requirements,
     @source_url, @source_carrier, @external_apply_url,
-    1, @now, 'active', @dedupe_key, @now, @now
+    1, @now, 'active', @dedupe_key, @category, @cdl_class, @now, @now
   )
 `);
 
@@ -77,6 +96,8 @@ const updateJob = db.prepare(`
     source_url          = COALESCE(@source_url, source_url),
     source_carrier      = COALESCE(@source_carrier, source_carrier),
     external_apply_url  = COALESCE(@external_apply_url, external_apply_url),
+    category            = @category,
+    cdl_class           = @cdl_class,
     status              = CASE WHEN status IN ('active', 'inactive') THEN 'active' ELSE status END,
     scraped_at          = @now,
     updated_at          = @now
@@ -115,6 +136,8 @@ const upsertMany = db.transaction((jobs: ScrapedJob[]): UpsertResult => {
       source_carrier: toText(job.source_carrier),
       external_apply_url: toText(job.external_apply_url),
       dedupe_key,
+      category: detectCategory(title, toText(job.description)),
+      cdl_class: detectCdlClass(title, toText(job.description)),
       now,
     };
 

@@ -519,15 +519,62 @@ app.get("/api/admin/analytics/site", (c) => {
      GROUP BY utm_source ORDER BY visits DESC LIMIT 10`
   ).all();
 
+  const utmCampaigns = db.prepare(
+    `SELECT utm_campaign, COUNT(*) as visits
+     FROM analytics_events
+     WHERE event_type = 'pageview' AND created_at >= ${since}
+       AND utm_campaign IS NOT NULL AND utm_campaign != ''
+     GROUP BY utm_campaign ORDER BY visits DESC LIMIT 10`
+  ).all();
+
+  const leadsByDay = db.prepare(
+    `SELECT date(created_at) as day, COUNT(*) as leads
+     FROM leads WHERE created_at >= ${since}
+     GROUP BY day ORDER BY day ASC`
+  ).all();
+
+  const leadTotals = db.prepare(
+    `SELECT COUNT(*) as total FROM leads WHERE created_at >= ${since}`
+  ).get() as { total: number };
+
+  const jobViewsByPath = db.prepare(
+    `SELECT path, COUNT(*) as views
+     FROM analytics_events
+     WHERE event_type = 'pageview' AND path LIKE '/jobs/%' AND created_at >= ${since}
+     GROUP BY path ORDER BY views DESC LIMIT 10`
+  ).all();
+
+  const categoryStats = db.prepare(
+    `SELECT category, COUNT(*) as count FROM jobs WHERE status = 'active' AND category IS NOT NULL
+     GROUP BY category ORDER BY count DESC`
+  ).all();
+
+  const cdlClassStats = db.prepare(
+    `SELECT cdl_class, COUNT(*) as count FROM jobs WHERE status = 'active' AND cdl_class IS NOT NULL
+     GROUP BY cdl_class ORDER BY count DESC`
+  ).all();
+
+  const leadCdlStats = db.prepare(
+    `SELECT cdl_class, COUNT(*) as count FROM leads WHERE created_at >= ${since}
+     GROUP BY cdl_class ORDER BY count DESC`
+  ).all();
+
   return c.json({
     days,
     pageviews: totals.pageviews ?? 0,
     visitors: totals.visitors ?? 0,
     directVisits: directCount.c ?? 0,
+    totalLeads: leadTotals.total ?? 0,
     byDay,
+    leadsByDay,
     topPages,
     topReferrers,
     utmSources,
+    utmCampaigns,
+    jobViewsByPath,
+    categoryStats,
+    cdlClassStats,
+    leadCdlStats,
   });
 });
 

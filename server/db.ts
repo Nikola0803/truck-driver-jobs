@@ -265,6 +265,8 @@ const migrations = [
   `ALTER TABLE profiles ADD COLUMN preferred_equipment TEXT`,
   `ALTER TABLE profiles ADD COLUMN home_time_preference TEXT`,
   `ALTER TABLE profiles ADD COLUMN min_pay_expectation TEXT`,
+  `ALTER TABLE jobs ADD COLUMN category TEXT`,
+  `ALTER TABLE jobs ADD COLUMN cdl_class TEXT`,
 ];
 
 for (const sql of migrations) {

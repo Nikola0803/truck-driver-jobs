@@ -462,16 +462,193 @@ app.get("/api/admin/analytics/site", (c) => {
      GROUP BY utm_source ORDER BY visits DESC LIMIT 10`
   ).all();
 
+  const utmCampaigns = db.prepare(
+    `SELECT utm_campaign, COUNT(*) as visits
+     FROM analytics_events
+     WHERE event_type = 'pageview' AND created_at >= ${since}
+       AND utm_campaign IS NOT NULL AND utm_campaign != ''
+     GROUP BY utm_campaign ORDER BY visits DESC LIMIT 10`
+  ).all();
+
+  const leadsByDay = db.prepare(
+    `SELECT date(created_at) as day, COUNT(*) as leads
+     FROM leads WHERE created_at >= ${since}
+     GROUP BY day ORDER BY day ASC`
+  ).all();
+
+  const leadTotals = db.prepare(
+    `SELECT COUNT(*) as total FROM leads WHERE created_at >= ${since}`
+  ).get() as { total: number };
+
+  const jobViewsByPath = db.prepare(
+    `SELECT path, COUNT(*) as views
+     FROM analytics_events
+     WHERE event_type = 'pageview' AND path LIKE '/jobs/%' AND created_at >= ${since}
+     GROUP BY path ORDER BY views DESC LIMIT 10`
+  ).all();
+
+  const categoryStats = db.prepare(
+    `SELECT category, COUNT(*) as count FROM jobs WHERE status = 'active' AND category IS NOT NULL
+     GROUP BY category ORDER BY count DESC`
+  ).all();
+
+  const cdlClassStats = db.prepare(
+    `SELECT cdl_class, COUNT(*) as count FROM jobs WHERE status = 'active' AND cdl_class IS NOT NULL
+     GROUP BY cdl_class ORDER BY count DESC`
+  ).all();
+
+  const leadCdlStats = db.prepare(
+    `SELECT cdl_class, COUNT(*) as count FROM leads WHERE created_at >= ${since}
+     GROUP BY cdl_class ORDER BY count DESC`
+  ).all();
+
   return c.json({
     days,
     pageviews: totals.pageviews ?? 0,
     visitors: totals.visitors ?? 0,
     directVisits: directCount.c ?? 0,
+    totalLeads: leadTotals.total ?? 0,
     byDay,
+    leadsByDay,
     topPages,
     topReferrers,
     utmSources,
+    utmCampaigns,
+    jobViewsByPath,
+    categoryStats,
+    cdlClassStats,
+    leadCdlStats,
   });
+});
+
+/** GET /api/admin/analytics/live — real-time active sessions + recent events */
+app.get("/api/admin/analytics/live", (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const activeRow = db.prepare(
+    `SELECT COUNT(DISTINCT session_id) as active FROM analytics_events WHERE created_at >= datetime('now', '-5 minutes')`
+  ).get() as { active: number };
+
+  const recentEvents = db.prepare(
+    `SELECT event_type, session_id, path, referrer_domain, utm_source, user_agent, created_at
+     FROM analytics_events
+     WHERE created_at >= datetime('now', '-30 minutes')
+     ORDER BY created_at DESC LIMIT 100`
+  ).all();
+
+  const byPage = db.prepare(
+    `SELECT path, COUNT(DISTINCT session_id) as viewers
+     FROM analytics_events
+     WHERE created_at >= datetime('now', '-5 minutes') AND path IS NOT NULL
+     GROUP BY path ORDER BY viewers DESC LIMIT 10`
+  ).all();
+
+  const bySource = db.prepare(
+    `SELECT COALESCE(NULLIF(utm_source,''), NULLIF(referrer_domain,''), 'Direct') as source,
+            COUNT(DISTINCT session_id) as viewers
+     FROM analytics_events
+     WHERE created_at >= datetime('now', '-5 minutes')
+     GROUP BY source ORDER BY viewers DESC LIMIT 10`
+  ).all();
+
+  return c.json({ activeSessions: activeRow.active ?? 0, recentEvents, byPage, bySource });
+});
+
+/** GET /api/admin/analytics/sources — traffic breakdown by dimension */
+app.get("/api/admin/analytics/sources", (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const daysParam = parseInt(c.req.query("days") ?? "30", 10);
+  const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
+  const since = `datetime('now', '-${days} days')`;
+
+  const VALID_DIMS = new Set(["referrer_domain", "utm_source", "utm_medium", "utm_campaign"]);
+  const dimParam = c.req.query("dim") ?? "referrer_domain";
+  const dim = VALID_DIMS.has(dimParam) ? dimParam : "referrer_domain";
+
+  const rows = db.prepare(
+    `SELECT ${dim} as key,
+            COUNT(DISTINCT session_id) as visitors,
+            COUNT(*) as visits,
+            COUNT(CASE WHEN path LIKE '/jobs/%' AND path != '/jobs' THEN 1 END) as job_views,
+            COUNT(DISTINCT CASE WHEN path LIKE '/jobs/%' AND path != '/jobs' THEN session_id END) as job_viewers
+     FROM analytics_events
+     WHERE event_type = 'pageview' AND created_at >= ${since}
+       AND ${dim} IS NOT NULL AND ${dim} != ''
+     GROUP BY key ORDER BY visitors DESC LIMIT 50`
+  ).all();
+
+  return c.json({ dim, rows });
+});
+
+/** GET /api/admin/analytics/funnel — conversion funnel data */
+app.get("/api/admin/analytics/funnel", (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const daysParam = parseInt(c.req.query("days") ?? "30", 10);
+  const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
+  const since = `datetime('now', '-${days} days')`;
+
+  const visitedRow = db.prepare(
+    `SELECT COUNT(DISTINCT session_id) as visited FROM analytics_events WHERE created_at >= ${since}`
+  ).get() as { visited: number };
+
+  const jobViewedRow = db.prepare(
+    `SELECT COUNT(DISTINCT session_id) as job_viewed
+     FROM analytics_events
+     WHERE path LIKE '/jobs/%' AND path != '/jobs' AND created_at >= ${since}`
+  ).get() as { job_viewed: number };
+
+  const leadsRow = db.prepare(
+    `SELECT COUNT(*) as leads FROM leads WHERE created_at >= ${since}`
+  ).get() as { leads: number };
+
+  const appliedRow = db.prepare(
+    `SELECT COUNT(*) as applied FROM applications WHERE created_at >= ${since}`
+  ).get() as { applied: number };
+
+  const steps = [
+    { label: "Visited site", value: visitedRow.visited ?? 0 },
+    { label: "Viewed a job", value: jobViewedRow.job_viewed ?? 0 },
+    { label: "Submitted lead", value: leadsRow.leads ?? 0 },
+    { label: "Quick applied", value: appliedRow.applied ?? 0 },
+  ];
+
+  const byChannel = db.prepare(
+    `SELECT COALESCE(NULLIF(utm_source,''), NULLIF(referrer_domain,''), 'Direct') as channel,
+            COUNT(DISTINCT session_id) as visited,
+            COUNT(DISTINCT CASE WHEN path LIKE '/jobs/%' AND path != '/jobs' THEN session_id END) as jobViewed
+     FROM analytics_events WHERE created_at >= ${since}
+     GROUP BY channel ORDER BY visited DESC LIMIT 10`
+  ).all().map((r: any) => ({ ...r, leads: 0 }));
+
+  return c.json({ steps, byChannel });
+});
+
+/** GET /api/admin/analytics/sessions — paginated session list */
+app.get("/api/admin/analytics/sessions", (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const daysParam = parseInt(c.req.query("days") ?? "30", 10);
+  const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
+  const since = `datetime('now', '-${days} days')`;
+
+  const sessions = db.prepare(
+    `SELECT session_id,
+            MIN(created_at) as first_seen,
+            MAX(created_at) as last_seen,
+            COUNT(*) as pageviews,
+            GROUP_CONCAT(DISTINCT path) as paths,
+            MAX(referrer_domain) as referrer_domain,
+            MAX(utm_source) as utm_source,
+            MAX(user_agent) as user_agent
+     FROM analytics_events
+     WHERE created_at >= ${since} AND session_id IS NOT NULL
+     GROUP BY session_id
+     ORDER BY last_seen DESC LIMIT 200`
+  ).all();
+
+  return c.json({ sessions });
 });
 
 /** POST /api/quick-apply — Quick Apply from job detail page, saves application + notifies admin */
@@ -620,6 +797,37 @@ app.patch("/api/leads/:id/apply", async (c) => {
   }
 
   return c.json({ ok: true });
+});
+
+// GET /api/jobs/meta — filter metadata (counts by category, employers, remote/office)
+app.get("/api/jobs/meta", (c) => {
+  const type = c.req.query("type"); // "driving" | "office" | undefined
+  const typeClause =
+    type === "driving" ? "AND COALESCE(category,'CDL Driving') = 'CDL Driving'" :
+    type === "office"  ? "AND COALESCE(category,'CDL Driving') != 'CDL Driving'" :
+    "";
+
+  const categories = db.prepare(
+    `SELECT COALESCE(category, 'CDL Driving') as name, COUNT(*) as count FROM jobs WHERE status='active' ${typeClause} GROUP BY name ORDER BY count DESC`
+  ).all() as { name: string; count: number }[];
+
+  const employers = (db.prepare(
+    `SELECT company FROM jobs WHERE status='active' ${typeClause} AND company IS NOT NULL AND company != '' GROUP BY company ORDER BY COUNT(*) DESC LIMIT 100`
+  ).all() as { company: string }[]).map(r => r.company);
+
+  const locRow = db.prepare(`
+    SELECT
+      COUNT(CASE WHEN LOWER(COALESCE(location,'')) LIKE '%remote%' OR LOWER(COALESCE(description,'')) LIKE '%remote%' OR LOWER(COALESCE(description,'')) LIKE '%work from home%' THEN 1 END) as remote_count,
+      COUNT(*) as total
+    FROM jobs WHERE status='active' ${typeClause}
+  `).get() as { remote_count: number; total: number };
+
+  const location_types = [
+    { name: "Remote", count: locRow.remote_count },
+    { name: "Office", count: locRow.total - locRow.remote_count },
+  ];
+
+  return c.json({ categories, employers, location_types });
 });
 
 // GET /api/:table
@@ -1639,6 +1847,29 @@ app.get("/sitemap.xml", (c) => {
 });
 
 // ────────────────────────────────────────────────────────────────────────
+// Category + CDL-class detection helpers
+// ────────────────────────────────────────────────────────────────────────
+function detectCategory(title: string, description?: string | null): string {
+  const t = (title + " " + (description ?? "")).toLowerCase();
+  if (/dispatch|load planner|freight broker|logistics coordinator|logistics manager|load board|carrier relations/.test(t)) return "Dispatch";
+  if (/diesel mechanic|fleet mechanic|fleet technician|lube tech|service tech|preventive maintenance|pm tech|heavy truck tech|trailer mechanic/.test(t)) return "Maintenance";
+  if (/eld|electronic log|telematics|fleet tech|onboard computer|qualcomm|omnitracs/.test(t)) return "ELD & Telematics";
+  if (/safety manager|safety director|dot compliance|compliance officer|driver trainer|driver recruiter|safety coordinator|risk manager|safety specialist/.test(t)) return "Safety & Compliance";
+  if (/terminal manager|fleet manager|operations manager|operations coordinator|transportation manager|warehouse manager/.test(t)) return "Operations";
+  return "CDL Driving";
+}
+
+function detectCdlClass(title: string, description?: string | null): string {
+  const t = (title + " " + (description ?? "")).toLowerCase();
+  if (/cdl[\s-]?a\b|class a\b|class-a/.test(t)) return "A";
+  if (/cdl[\s-]?b\b|class b\b|class-b/.test(t)) return "B";
+  if (/cdl[\s-]?c\b|class c\b|class-c/.test(t)) return "C";
+  if (/no cdl|non-cdl|cdl not required|cdl preferred/.test(t)) return "Non-CDL";
+  if (/cdl/.test(t)) return "A"; // default CDL mention → Class A
+  return "Non-CDL";
+}
+
+// ────────────────────────────────────────────────────────────────────────
 // Shared helper: upsert an array of ScrapedJobs into the DB
 // ────────────────────────────────────────────────────────────────────────
 function upsertJobs(jobs: ScrapedJob[]): { inserted: number; updated: number } {
@@ -1650,6 +1881,8 @@ function upsertJobs(jobs: ScrapedJob[]): { inserted: number; updated: number } {
     const existing = db.prepare(
       "SELECT id FROM jobs WHERE title = ? AND company = ? AND LOWER(TRIM(location)) = ? LIMIT 1"
     ).get(job.title, job.company, normalizedLocation) as any;
+    const category = detectCategory(job.title, job.description);
+    const cdlClass = detectCdlClass(job.title, job.description);
     const row = {
       title: job.title,
       company: job.company,
@@ -1670,13 +1903,17 @@ function upsertJobs(jobs: ScrapedJob[]): { inserted: number; updated: number } {
       is_aggregated: 1,
       scraped_at: now,
       status: "active",
+      category,
+      cdl_class: cdlClass,
     };
     if (existing) {
       db.prepare(
         `UPDATE jobs SET route_type=?, equipment=?, home_time=?, description=?,
-         pay_rate=?, pay_period=?, source_url=?, status='active', scraped_at=?, updated_at=? WHERE id=?`
+         pay_rate=?, pay_period=?, source_url=?, status='active', scraped_at=?,
+         category=?, cdl_class=?, updated_at=? WHERE id=?`
       ).run(row.route_type, row.equipment, row.home_time, row.description,
-            row.pay_rate, row.pay_period, row.source_url, now, now, existing.id);
+            row.pay_rate, row.pay_period, row.source_url, now,
+            category, cdlClass, now, existing.id);
       updated++;
     } else {
       const cols = Object.keys(row);
@@ -2269,7 +2506,7 @@ if (existsSync(STATIC_DIR)) {
 
     // Fetch job — including pay and location fields for rich JSON-LD
     const job = isNaN(id) ? null : db.prepare(
-      "SELECT id, title, company, location, city, state, route_type, equipment, home_time, description, pay_rate, pay_period, created_at, status FROM jobs WHERE id = ?"
+      "SELECT id, title, company, location, city, state, route_type, equipment, home_time, description, pay_rate, pay_period, created_at, updated_at, status FROM jobs WHERE id = ?"
     ).get(id) as any;
 
     const DOMAIN = "https://truckdriverjobs.co";
@@ -2283,33 +2520,40 @@ if (existsSync(STATIC_DIR)) {
       );
     }
 
-    // 301 redirect expired/inactive jobs to a relevant search instead of a dead page
-    if (job.status !== "active") {
-      const params = new URLSearchParams();
-      if (job.route_type) params.set("route_type", job.route_type);
-      if (job.equipment) params.set("equipment", job.equipment);
-      const qs = params.toString();
-      return c.redirect(`${DOMAIN}/jobs${qs ? "?" + qs : ""}`, 301);
-    }
-
     const jobSlug = toJobSlug(job.id, job.title ?? "", job.company ?? "");
+    const isExpired = job.status !== "active";
     const canonical = `${DOMAIN}/jobs/${jobSlug}`;
-    const titleText = `${job.title} at ${job.company}`;
-    const descText = [
-      `${job.title} at ${job.company} in ${job.location}.`,
-      job.route_type ? `${job.route_type} route.` : "",
-      job.equipment ? `${job.equipment} equipment.` : "",
-      job.home_time ? `${job.home_time} home time.` : "",
-      "Apply in 30 seconds — no resume needed.",
-    ].filter(Boolean).join(" ");
+    const titleText = isExpired
+      ? `${job.title} at ${job.company} (Position Filled)`
+      : `${job.title} at ${job.company}`;
+    const descText = isExpired
+      ? `This ${job.title} position at ${job.company} in ${job.location} has been filled. Browse similar open CDL driving jobs on TruckDriverJobs.co.`
+      : [
+          `${job.title} at ${job.company} in ${job.location}.`,
+          job.route_type ? `${job.route_type} route.` : "",
+          job.equipment ? `${job.equipment} equipment.` : "",
+          job.home_time ? `${job.home_time} home time.` : "",
+          "Apply in 30 seconds — no resume needed.",
+        ].filter(Boolean).join(" ");
 
     // Plain-text description for JSON-LD (strip HTML tags if present)
     const plainDesc = job.description ? stripHtml(job.description) : descText;
 
-    // validThrough: 45 days from posting (jobs auto-expire after 45 days)
+    // validThrough: 45 days from posting (jobs auto-expire after 45 days). For
+    // an expired job, report the real (past) expiry date instead — Google
+    // treats a JobPosting with a past validThrough as filled, not misleading.
     const datePosted = (job.created_at ?? new Date().toISOString()).split("T")[0];
     const postedMs = job.created_at ? new Date(job.created_at).getTime() : Date.now();
-    const validThrough = new Date(postedMs + 45 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
+    const validThrough = isExpired
+      ? new Date(job.updated_at ?? Date.now()).toISOString().split("T")[0]
+      : new Date(postedMs + 45 * 24 * 60 * 60 * 1000).toISOString().split("T")[0];
+
+    // Similar still-open jobs to funnel link equity/users once a posting fills
+    const similarJobs = isExpired
+      ? (db.prepare(
+          "SELECT id, title, company, location, pay_rate FROM jobs WHERE status='active' AND (equipment = ? OR state = ?) AND id != ? ORDER BY created_at DESC LIMIT 4"
+        ).all(job.equipment, job.state, job.id) as any[])
+      : [];
 
     // Parse city/state — prefer explicit columns, fall back to splitting location string
     const cityName: string = job.city ?? (job.location?.split(",")[0]?.trim() ?? job.location ?? "");
@@ -2338,6 +2582,8 @@ if (existsSync(STATIC_DIR)) {
       "directApply": true,
     };
 
+    if (isExpired) jsonLdJob["jobImmediateStart"] = false;
+
     // Add baseSalary if pay rate is available
     if (job.pay_rate) {
       const unitText = (() => {
@@ -2364,7 +2610,32 @@ if (existsSync(STATIC_DIR)) {
       ? `<p><strong>Pay:</strong> ${escHtml(job.pay_rate)}${job.pay_period ? " / " + escHtml(job.pay_period) : ""}</p>`
       : "";
     const tags = [job.route_type, job.equipment, job.home_time].filter(Boolean).map(escHtml);
-    const bodyContent = `
+    const similarJobsHtml = similarJobs.map((j: any) => {
+      const simSlug = toJobSlug(j.id, j.title ?? "", j.company ?? "");
+      return `<li><a href="${DOMAIN}/jobs/${simSlug}">${escHtml(j.title)} at ${escHtml(j.company)} — ${escHtml(j.location)}${j.pay_rate ? " · " + escHtml(j.pay_rate) : ""}</a></li>`;
+    }).join("\n");
+
+    // Expired jobs stay live at a 200 with the original content preserved
+    // (instead of 301-redirecting to a generic search page), so the URL keeps
+    // its crawl history and link equity instead of being dropped from the
+    // index on re-crawl. This mirrors how Indeed/ZipRecruiter handle filled
+    // postings.
+    const bodyContent = isExpired
+      ? `
+      <article>
+        <h1>${escHtml(job.title)} at ${escHtml(job.company)} (Position Filled)</h1>
+        <p><strong>Location:</strong> ${escHtml(job.location)}</p>
+        <p><em>This position is no longer accepting applications.</em></p>
+        ${tags.length ? `<p>${tags.join(" · ")}</p>` : ""}
+        <section>
+          <h2>Original Job Description</h2>
+          <p>${escHtml(plainDesc)}</p>
+        </section>
+        ${similarJobs.length ? `<h2>Similar Open Positions</h2><ul>${similarJobsHtml}</ul>` : ""}
+        <p>Posted: ${datePosted} · Filled: ${validThrough}</p>
+        <p><a href="${DOMAIN}/jobs">Browse all open CDL truck driving jobs</a></p>
+      </article>`
+      : `
       <article>
         <h1>${escHtml(job.title)} at ${escHtml(job.company)}</h1>
         <p><strong>Location:</strong> ${escHtml(job.location)}</p>

@@ -20,6 +20,10 @@ import CampaignDetail from "../pages/admin/campaigns/detail/page";
 import GroupsList from "../pages/admin/groups/page";
 import QueuePage from "../pages/admin/queue/page";
 import AnalyticsPage from "../pages/admin/analytics/page";
+import AnalyticsLive from "../pages/admin/analytics/live";
+import AnalyticsSources from "../pages/admin/analytics/sources";
+import AnalyticsFunnel from "../pages/admin/analytics/funnel";
+import AnalyticsSessions from "../pages/admin/analytics/sessions";
 import BlogManager from "../pages/admin/blog/page";
 import SeoPages from "../pages/admin/seo/page";
 import AdminJobs from "../pages/admin/jobs/page";
@@ -78,6 +82,10 @@ const routes: RouteObject[] = [
       { path: "groups", element: <GroupsList /> },
       { path: "queue", element: <QueuePage /> },
       { path: "analytics", element: <AnalyticsPage /> },
+      { path: "analytics/live", element: <AnalyticsLive /> },
+      { path: "analytics/sources", element: <AnalyticsSources /> },
+      { path: "analytics/funnel", element: <AnalyticsFunnel /> },
+      { path: "analytics/sessions", element: <AnalyticsSessions /> },
       { path: "jobs", element: <AdminJobs /> },
       { path: "blog", element: <BlogManager /> },
       { path: "seo", element: <SeoPages /> },

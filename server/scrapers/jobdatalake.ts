@@ -44,12 +44,27 @@ const QUERIES = [
   "Class C CDL driver",
   "local CDL-A driver",
   "CDL-A regional driver",
-  // Expanded categories
-  "ELD technician trucking",
-  "diesel mechanic truck",
-  "fleet dispatcher trucking",
-  "freight dispatcher CDL",
-  "DOT compliance specialist",
+  // Dispatch
+  "freight dispatcher trucking",
+  "load planner trucking company",
+  "logistics coordinator trucking",
+  // ELD & Telematics
+  "ELD technician trucking fleet",
+  "telematics specialist trucking",
+  "Omnitracs technician fleet",
+  // Safety & Compliance
+  "DOT compliance officer trucking",
+  "fleet safety manager",
+  "CDL driver trainer",
+  "transportation safety coordinator",
+  // Maintenance
+  "diesel mechanic truck fleet",
+  "fleet technician heavy truck",
+  "preventive maintenance technician trucking",
+  // Operations
+  "terminal manager trucking",
+  "fleet manager trucking company",
+  "transportation operations coordinator",
 ];
 
 function detectEquipment(text: string): string {

@@ -3,6 +3,7 @@ import { useState, useEffect } from "react";
 export interface JobFilterState {
   q: string;
   category: string;
+  cdl_class: string;
   location_type: string;
   job_type: string;
   max_pay: number;
@@ -19,6 +20,7 @@ export interface JobFilterState {
 export const DEFAULT_FILTERS: JobFilterState = {
   q: "",
   category: "",
+  cdl_class: "",
   location_type: "",
   job_type: "",
   max_pay: 0,
@@ -40,7 +42,8 @@ interface MetaData {
 interface JobFiltersProps {
   filters: JobFilterState;
   onChange: (f: JobFilterState) => void;
-  // legacy compat — ignored, we use meta API
+  jobType?: "driving" | "office";
+  // legacy compat — ignored
   jobs?: unknown;
   activeFilters?: unknown;
 }
@@ -52,6 +55,8 @@ const PAY_MAX: Record<string, number> = {
   hourly: 60,
   yearly: 150000,
 };
+
+const OFFICE_CATEGORIES = ["Dispatch", "Maintenance", "ELD & Telematics", "Safety & Compliance", "Operations"];
 
 function Section({
   title,
@@ -126,7 +131,7 @@ function RadioList({
   );
 }
 
-export default function JobFilters({ filters, onChange }: JobFiltersProps) {
+export default function JobFilters({ filters, onChange, jobType = "driving" }: JobFiltersProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [meta, setMeta] = useState<MetaData>({ categories: [], employers: [], location_types: [] });
   const [alertEmail, setAlertEmail] = useState("");
@@ -135,11 +140,11 @@ export default function JobFilters({ filters, onChange }: JobFiltersProps) {
   const [showAllEmployers, setShowAllEmployers] = useState(false);
 
   useEffect(() => {
-    fetch("/api/jobs/meta")
+    fetch(`/api/jobs/meta?type=${jobType}`)
       .then((r) => r.json())
       .then((d) => setMeta(d))
       .catch(() => {});
-  }, []);
+  }, [jobType]);
 
   const set = <K extends keyof JobFilterState>(key: K, val: JobFilterState[K]) => {
     onChange({ ...filters, [key]: val });
@@ -150,6 +155,7 @@ export default function JobFilters({ filters, onChange }: JobFiltersProps) {
   const activeCount = [
     filters.q,
     filters.category,
+    filters.cdl_class,
     filters.location_type,
     filters.job_type,
     filters.max_pay > 0 ? "1" : "",
@@ -180,9 +186,22 @@ export default function JobFilters({ filters, onChange }: JobFiltersProps) {
   const payMax = PAY_MAX[filters.pay_period] ?? 12000;
   const displayedEmployers = showAllEmployers ? meta.employers : meta.employers.slice(0, 5);
 
-  const categoryOptions = [
-    { label: "All Categories", value: "" },
-    ...meta.categories.map((c) => ({ label: c.name, value: c.name, count: c.count })),
+  // Office categories only (for office sidebar)
+  const officeCategoryOptions = [
+    { label: "All Office & Support", value: "" },
+    ...OFFICE_CATEGORIES.map((name) => {
+      const found = meta.categories.find((c) => c.name === name);
+      return { label: name, value: name, count: found?.count };
+    }),
+  ];
+
+  // CDL class options (for driving sidebar)
+  const cdlClassOptions = [
+    { label: "All Classes", value: "" },
+    { label: "CDL Class A", value: "A" },
+    { label: "CDL Class B", value: "B" },
+    { label: "CDL Class C", value: "C" },
+    { label: "Non-CDL", value: "Non-CDL" },
   ];
 
   const locationOptions = [
@@ -270,11 +289,22 @@ export default function JobFilters({ filters, onChange }: JobFiltersProps) {
         />
       </Section>
 
-      {/* Job Category */}
-      {meta.categories.length > 0 && (
+      {/* CDL Class (driving only) */}
+      {jobType === "driving" && (
+        <Section title="CDL Class">
+          <RadioList
+            options={cdlClassOptions}
+            value={filters.cdl_class}
+            onChange={(v) => set("cdl_class", v)}
+          />
+        </Section>
+      )}
+
+      {/* Job Category (office only) */}
+      {jobType === "office" && (
         <Section title="Job Category">
           <RadioList
-            options={categoryOptions}
+            options={officeCategoryOptions}
             value={filters.category}
             onChange={(v) => set("category", v)}
           />

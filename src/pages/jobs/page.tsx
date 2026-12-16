@@ -25,10 +25,25 @@ export default function JobsList() {
   const [loading, setLoading] = useState(true);
   const [visibleCount, setVisibleCount] = useState(24);
 
+  const jobType = (searchParams.get("type") ?? "driving") as "driving" | "office";
+
+  const setJobType = useCallback((t: "driving" | "office") => {
+    setSearchParams((prev) => {
+      const p = new URLSearchParams(prev);
+      p.set("type", t);
+      // clear type-specific filters when switching
+      p.delete("category");
+      p.delete("cdl_class");
+      return p;
+    }, { replace: true });
+    setVisibleCount(24);
+  }, [setSearchParams]);
+
   // Filters synced to URL params
   const filters: JobFilterState = useMemo(() => ({
     q: searchParams.get("q") ?? "",
     category: searchParams.get("category") ?? "",
+    cdl_class: searchParams.get("cdl_class") ?? "",
     location_type: searchParams.get("location_type") ?? "",
     job_type: searchParams.get("job_type") ?? "",
     max_pay: parseInt(searchParams.get("max_pay") ?? "0") || 0,
@@ -43,8 +58,10 @@ export default function JobsList() {
 
   const setFilters = useCallback((f: JobFilterState) => {
     const p = new URLSearchParams();
+    p.set("type", jobType);
     if (f.q) p.set("q", f.q);
     if (f.category) p.set("category", f.category);
+    if (f.cdl_class) p.set("cdl_class", f.cdl_class);
     if (f.location_type) p.set("location_type", f.location_type);
     if (f.job_type) p.set("job_type", f.job_type);
     if (f.max_pay > 0) p.set("max_pay", String(f.max_pay));
@@ -57,7 +74,7 @@ export default function JobsList() {
     f.homeTime.forEach((v) => p.append("homeTime", v));
     setSearchParams(p, { replace: true });
     setVisibleCount(24);
-  }, [setSearchParams]);
+  }, [setSearchParams, jobType]);
 
   useEffect(() => {
     db.from("jobs")
@@ -88,6 +105,7 @@ export default function JobsList() {
   const activeFilterCount = [
     filters.q,
     filters.category,
+    filters.cdl_class,
     filters.location_type,
     filters.job_type,
     filters.max_pay > 0 ? "1" : "",
@@ -101,6 +119,18 @@ export default function JobsList() {
 
   const filteredJobs = useMemo(() => {
     let result = [...allJobs];
+
+    // Type separation — driving vs office
+    if (jobType === "driving") {
+      result = result.filter((j) => !j.category || j.category === "CDL Driving");
+    } else {
+      result = result.filter((j) => j.category && j.category !== "CDL Driving");
+    }
+
+    // CDL class (driving only)
+    if (filters.cdl_class) {
+      result = result.filter((j) => (j as any).cdlClass === filters.cdl_class);
+    }
 
     // Keyword search
     if (filters.q) {
@@ -234,23 +264,57 @@ export default function JobsList() {
       />
       <Navbar />
       <div className="mx-auto max-w-7xl px-4 py-8 md:px-10 md:py-12">
+        {/* Type Switcher */}
+        <div className="mb-6 flex gap-2">
+          <button
+            onClick={() => setJobType("driving")}
+            className={`flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold transition-all ${
+              jobType === "driving"
+                ? "bg-brand-orange text-white shadow-sm"
+                : "border border-brand-border bg-brand-surface text-brand-text hover:border-brand-orange hover:text-brand-orange"
+            }`}
+          >
+            🚛 Driving Jobs
+          </button>
+          <button
+            onClick={() => setJobType("office")}
+            className={`flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold transition-all ${
+              jobType === "office"
+                ? "bg-brand-orange text-white shadow-sm"
+                : "border border-brand-border bg-brand-surface text-brand-text hover:border-brand-orange hover:text-brand-orange"
+            }`}
+          >
+            💼 Office & Support
+          </button>
+        </div>
+
         <div className="mb-6">
           <h1 className="font-heading text-3xl font-bold text-brand-text md:text-4xl">
-            {filters.category ? (
-              <><span className="text-brand-orange">{filters.category}</span> Jobs</>
+            {jobType === "driving" ? (
+              filters.cdl_class ? (
+                <>CDL Class <span className="text-brand-orange">{filters.cdl_class}</span> Jobs</>
+              ) : (
+                <>CDL <span className="text-brand-orange">Driving Jobs</span></>
+              )
             ) : (
-              <>All <span className="text-brand-orange">Trucking Jobs</span></>
+              filters.category ? (
+                <><span className="text-brand-orange">{filters.category}</span> Jobs</>
+              ) : (
+                <>Office & <span className="text-brand-orange">Support Jobs</span></>
+              )
             )}
           </h1>
           <p className="mt-2 text-sm text-brand-text-secondary">
-            {allJobs.length} positions across CDL driving, dispatch, ELD, maintenance, safety & compliance.
+            {jobType === "driving"
+              ? "CDL-A, CDL-B, CDL-C and owner-operator positions across the country."
+              : "Dispatch, ELD & Telematics, Maintenance, Safety & Compliance, and Operations roles."}
           </p>
         </div>
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-[280px_1fr]">
           {/* Sidebar */}
           <div>
-            <JobFilters filters={filters} onChange={setFilters} />
+            <JobFilters filters={filters} onChange={setFilters} jobType={jobType} />
           </div>
 
           {/* Job list */}

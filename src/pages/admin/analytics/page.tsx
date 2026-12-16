@@ -317,20 +317,42 @@ export default function AnalyticsPage() {
 
       {/* Panels row 2: Job categories + CDL class */}
       <div className="mb-6 grid gap-4 lg:grid-cols-2">
-        {/* Job categories bar chart */}
+        {/* Job categories bar chart — driving vs office separated */}
         <div className="rounded-xl border border-brand-border bg-brand-surface p-5">
           <h3 className="mb-3 font-heading text-sm font-bold text-brand-text">Active Jobs by Category</h3>
           {!site || site.categoryStats.length === 0 ? (
             <p className="py-6 text-center text-sm text-brand-text-muted">No category data yet — scrape jobs first.</p>
           ) : (
-            <ResponsiveContainer width="100%" height={160}>
-              <BarChart data={site.categoryStats} layout="vertical" margin={{ top: 0, right: 16, left: 0, bottom: 0 }}>
-                <XAxis type="number" tick={{ fontSize: 11, fill: "#9ca3af" }} axisLine={false} tickLine={false} />
-                <YAxis type="category" dataKey="category" width={100} tick={{ fontSize: 11, fill: "#6b7280" }} axisLine={false} tickLine={false} />
-                <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid #e5e7eb" }} />
-                <Bar dataKey="count" name="Jobs" fill="#f97316" radius={[0, 4, 4, 0]} maxBarSize={22} />
-              </BarChart>
-            </ResponsiveContainer>
+            <>
+              {/* Driving */}
+              <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-brand-orange">🚛 Driving</p>
+              <ResponsiveContainer width="100%" height={40}>
+                <BarChart
+                  data={site.categoryStats.filter((s) => s.category === "CDL Driving")}
+                  layout="vertical"
+                  margin={{ top: 0, right: 16, left: 0, bottom: 0 }}
+                >
+                  <XAxis type="number" hide />
+                  <YAxis type="category" dataKey="category" width={100} tick={{ fontSize: 11, fill: "#6b7280" }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid #e5e7eb" }} />
+                  <Bar dataKey="count" name="Jobs" fill="#f97316" radius={[0, 4, 4, 0]} maxBarSize={22} />
+                </BarChart>
+              </ResponsiveContainer>
+              {/* Office */}
+              <p className="mb-1 mt-3 text-[10px] font-bold uppercase tracking-wider text-blue-500">💼 Office & Support</p>
+              <ResponsiveContainer width="100%" height={Math.max(40, (site.categoryStats.filter((s) => s.category !== "CDL Driving").length) * 30)}>
+                <BarChart
+                  data={site.categoryStats.filter((s) => s.category !== "CDL Driving")}
+                  layout="vertical"
+                  margin={{ top: 0, right: 16, left: 0, bottom: 0 }}
+                >
+                  <XAxis type="number" hide />
+                  <YAxis type="category" dataKey="category" width={130} tick={{ fontSize: 11, fill: "#6b7280" }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid #e5e7eb" }} />
+                  <Bar dataKey="count" name="Jobs" fill="#3b82f6" radius={[0, 4, 4, 0]} maxBarSize={22} />
+                </BarChart>
+              </ResponsiveContainer>
+            </>
           )}
         </div>
 

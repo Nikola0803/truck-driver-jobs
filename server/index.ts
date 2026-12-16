@@ -800,19 +800,25 @@ app.patch("/api/leads/:id/apply", async (c) => {
 
 // GET /api/jobs/meta — filter metadata (counts by category, employers, remote/office)
 app.get("/api/jobs/meta", (c) => {
+  const type = c.req.query("type"); // "driving" | "office" | undefined
+  const typeClause =
+    type === "driving" ? "AND COALESCE(category,'CDL Driving') = 'CDL Driving'" :
+    type === "office"  ? "AND COALESCE(category,'CDL Driving') != 'CDL Driving'" :
+    "";
+
   const categories = db.prepare(
-    "SELECT COALESCE(category, 'CDL Driving') as name, COUNT(*) as count FROM jobs WHERE status='active' GROUP BY name ORDER BY count DESC"
+    `SELECT COALESCE(category, 'CDL Driving') as name, COUNT(*) as count FROM jobs WHERE status='active' ${typeClause} GROUP BY name ORDER BY count DESC`
   ).all() as { name: string; count: number }[];
 
   const employers = (db.prepare(
-    "SELECT company FROM jobs WHERE status='active' AND company IS NOT NULL AND company != '' GROUP BY company ORDER BY COUNT(*) DESC LIMIT 100"
+    `SELECT company FROM jobs WHERE status='active' ${typeClause} AND company IS NOT NULL AND company != '' GROUP BY company ORDER BY COUNT(*) DESC LIMIT 100`
   ).all() as { company: string }[]).map(r => r.company);
 
   const locRow = db.prepare(`
     SELECT
       COUNT(CASE WHEN LOWER(COALESCE(location,'')) LIKE '%remote%' OR LOWER(COALESCE(description,'')) LIKE '%remote%' OR LOWER(COALESCE(description,'')) LIKE '%work from home%' THEN 1 END) as remote_count,
       COUNT(*) as total
-    FROM jobs WHERE status='active'
+    FROM jobs WHERE status='active' ${typeClause}
   `).get() as { remote_count: number; total: number };
 
   const location_types = [

@@ -578,6 +578,136 @@ app.get("/api/admin/analytics/site", (c) => {
   });
 });
 
+/** GET /api/admin/analytics/live — real-time active sessions + recent events */
+app.get("/api/admin/analytics/live", (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const activeRow = db.prepare(
+    `SELECT COUNT(DISTINCT session_id) as active FROM analytics_events WHERE created_at >= datetime('now', '-5 minutes')`
+  ).get() as { active: number };
+
+  const recentEvents = db.prepare(
+    `SELECT event_type, session_id, path, referrer_domain, utm_source, user_agent, created_at
+     FROM analytics_events
+     WHERE created_at >= datetime('now', '-30 minutes')
+     ORDER BY created_at DESC LIMIT 100`
+  ).all();
+
+  const byPage = db.prepare(
+    `SELECT path, COUNT(DISTINCT session_id) as viewers
+     FROM analytics_events
+     WHERE created_at >= datetime('now', '-5 minutes') AND path IS NOT NULL
+     GROUP BY path ORDER BY viewers DESC LIMIT 10`
+  ).all();
+
+  const bySource = db.prepare(
+    `SELECT COALESCE(NULLIF(utm_source,''), NULLIF(referrer_domain,''), 'Direct') as source,
+            COUNT(DISTINCT session_id) as viewers
+     FROM analytics_events
+     WHERE created_at >= datetime('now', '-5 minutes')
+     GROUP BY source ORDER BY viewers DESC LIMIT 10`
+  ).all();
+
+  return c.json({ activeSessions: activeRow.active ?? 0, recentEvents, byPage, bySource });
+});
+
+/** GET /api/admin/analytics/sources — traffic breakdown by dimension */
+app.get("/api/admin/analytics/sources", (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const daysParam = parseInt(c.req.query("days") ?? "30", 10);
+  const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
+  const since = `datetime('now', '-${days} days')`;
+
+  const VALID_DIMS = new Set(["referrer_domain", "utm_source", "utm_medium", "utm_campaign"]);
+  const dimParam = c.req.query("dim") ?? "referrer_domain";
+  const dim = VALID_DIMS.has(dimParam) ? dimParam : "referrer_domain";
+
+  const rows = db.prepare(
+    `SELECT ${dim} as key,
+            COUNT(DISTINCT session_id) as visitors,
+            COUNT(*) as visits,
+            COUNT(CASE WHEN path LIKE '/jobs/%' AND path != '/jobs' THEN 1 END) as job_views,
+            COUNT(DISTINCT CASE WHEN path LIKE '/jobs/%' AND path != '/jobs' THEN session_id END) as job_viewers
+     FROM analytics_events
+     WHERE event_type = 'pageview' AND created_at >= ${since}
+       AND ${dim} IS NOT NULL AND ${dim} != ''
+     GROUP BY key ORDER BY visitors DESC LIMIT 50`
+  ).all();
+
+  return c.json({ dim, rows });
+});
+
+/** GET /api/admin/analytics/funnel — conversion funnel data */
+app.get("/api/admin/analytics/funnel", (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const daysParam = parseInt(c.req.query("days") ?? "30", 10);
+  const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
+  const since = `datetime('now', '-${days} days')`;
+
+  const visitedRow = db.prepare(
+    `SELECT COUNT(DISTINCT session_id) as visited FROM analytics_events WHERE created_at >= ${since}`
+  ).get() as { visited: number };
+
+  const jobViewedRow = db.prepare(
+    `SELECT COUNT(DISTINCT session_id) as job_viewed
+     FROM analytics_events
+     WHERE path LIKE '/jobs/%' AND path != '/jobs' AND created_at >= ${since}`
+  ).get() as { job_viewed: number };
+
+  const leadsRow = db.prepare(
+    `SELECT COUNT(*) as leads FROM leads WHERE created_at >= ${since}`
+  ).get() as { leads: number };
+
+  const appliedRow = db.prepare(
+    `SELECT COUNT(*) as applied FROM applications WHERE created_at >= ${since}`
+  ).get() as { applied: number };
+
+  const steps = [
+    { label: "Visited site", value: visitedRow.visited ?? 0 },
+    { label: "Viewed a job", value: jobViewedRow.job_viewed ?? 0 },
+    { label: "Submitted lead", value: leadsRow.leads ?? 0 },
+    { label: "Quick applied", value: appliedRow.applied ?? 0 },
+  ];
+
+  const byChannel = db.prepare(
+    `SELECT COALESCE(NULLIF(utm_source,''), NULLIF(referrer_domain,''), 'Direct') as channel,
+            COUNT(DISTINCT session_id) as visited,
+            COUNT(DISTINCT CASE WHEN path LIKE '/jobs/%' AND path != '/jobs' THEN session_id END) as jobViewed
+     FROM analytics_events WHERE created_at >= ${since}
+     GROUP BY channel ORDER BY visited DESC LIMIT 10`
+  ).all().map((r: any) => ({ ...r, leads: 0 }));
+
+  return c.json({ steps, byChannel });
+});
+
+/** GET /api/admin/analytics/sessions — paginated session list */
+app.get("/api/admin/analytics/sessions", (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const daysParam = parseInt(c.req.query("days") ?? "30", 10);
+  const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
+  const since = `datetime('now', '-${days} days')`;
+
+  const sessions = db.prepare(
+    `SELECT session_id,
+            MIN(created_at) as first_seen,
+            MAX(created_at) as last_seen,
+            COUNT(*) as pageviews,
+            GROUP_CONCAT(DISTINCT path) as paths,
+            MAX(referrer_domain) as referrer_domain,
+            MAX(utm_source) as utm_source,
+            MAX(user_agent) as user_agent
+     FROM analytics_events
+     WHERE created_at >= ${since} AND session_id IS NOT NULL
+     GROUP BY session_id
+     ORDER BY last_seen DESC LIMIT 200`
+  ).all();
+
+  return c.json({ sessions });
+});
+
 /** POST /api/quick-apply — Quick Apply from job detail page, saves application + notifies admin */
 app.post("/api/quick-apply", async (c) => {
   const body = await c.req.json().catch(() => ({}));

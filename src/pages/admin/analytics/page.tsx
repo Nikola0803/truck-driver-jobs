@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import AnalyticsTabs from "./AnalyticsTabs";
 import {
   AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Legend,
@@ -35,8 +36,6 @@ interface PlatformStats {
 type ChartMetric = "visitors" | "pageviews" | "leads";
 type SourceTab = "referrer" | "utm";
 type PageTab = "all" | "jobs";
-
-const DAYS_OPTIONS = [7, 14, 30, 60, 90];
 
 function Delta({ now, prev }: { now: number; prev: number }) {
   if (!prev) return null;
@@ -125,7 +124,9 @@ function Panel({ title, tabs, activeTab, onTab, rows, total, extraLabel, empty }
 }
 
 export default function AnalyticsPage() {
-  const [days, setDays] = useState(30);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const days = parseInt(searchParams.get("days") ?? "30", 10);
+  const setDays = (d: number) => setSearchParams((prev) => { const n = new URLSearchParams(prev); n.set("days", String(d)); return n; });
   const [site, setSite] = useState<SiteAnalytics | null>(null);
   const [siteLoading, setSiteLoading] = useState(true);
   const [platform, setPlatform] = useState<PlatformStats>({ totalJobs: 0, activeJobs: 0, totalLeads: 0, leadsLast30: 0, leadsLast7: 0 });
@@ -215,28 +216,17 @@ export default function AnalyticsPage() {
   return (
     <div className="p-6 md:p-8">
       {/* Header */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-heading text-2xl font-bold text-brand-text">Analytics</h1>
           <p className="mt-1 text-sm text-brand-text-secondary">Platform performance · truckdriverjobs.co</p>
         </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-brand-text-muted">Range:</span>
-          {DAYS_OPTIONS.map((d) => (
-            <button key={d} onClick={() => setDays(d)}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
-                days === d
-                  ? "bg-brand-orange text-white"
-                  : "border border-brand-border text-brand-text hover:border-brand-orange hover:text-brand-orange"
-              }`}>
-              {d}d
-            </button>
-          ))}
-          <Link to="/admin/leads" className="ml-2 rounded-lg border border-brand-border px-4 py-2 text-xs font-semibold text-brand-text hover:border-brand-orange hover:text-brand-orange">
-            All Leads
-          </Link>
-        </div>
+        <Link to="/admin/leads" className="rounded-lg border border-brand-border px-4 py-2 text-xs font-semibold text-brand-text hover:border-brand-orange hover:text-brand-orange">
+          All Leads
+        </Link>
       </div>
+
+      <AnalyticsTabs />
 
       {/* Stat cards */}
       <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">

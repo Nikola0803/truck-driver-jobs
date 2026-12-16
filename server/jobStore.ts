@@ -44,9 +44,11 @@ const findByKey = db.prepare(
 // Category and CDL class are worked out from the title and description on every save.
 export function detectCategory(title: string, description?: string | null): string {
   const t = (title + " " + (description ?? "")).toLowerCase();
-  if (/dispatch|coordinator|freight broker|logistics coordinator|load planner/.test(t)) return "Dispatch";
-  if (/mechanic|technician|maintenance|lube|service tech|diesel tech|eld tech|telematics|fleet tech/.test(t)) return "Maintenance";
-  if (/eld|electronic log|telematics|compliance spec|dot compliance/.test(t)) return "ELD Support";
+  if (/dispatch|load planner|freight broker|logistics coordinator|logistics manager|load board|carrier relations/.test(t)) return "Dispatch";
+  if (/diesel mechanic|fleet mechanic|fleet technician|lube tech|service tech|preventive maintenance|pm tech|heavy truck tech|trailer mechanic/.test(t)) return "Maintenance";
+  if (/eld|electronic log|telematics|fleet tech|onboard computer|qualcomm|omnitracs/.test(t)) return "ELD & Telematics";
+  if (/safety manager|safety director|dot compliance|compliance officer|driver trainer|driver recruiter|safety coordinator|risk manager|safety specialist/.test(t)) return "Safety & Compliance";
+  if (/terminal manager|fleet manager|operations manager|operations coordinator|transportation manager|warehouse manager/.test(t)) return "Operations";
   return "CDL Driving";
 }
 

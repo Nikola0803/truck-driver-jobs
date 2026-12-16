@@ -30,10 +30,28 @@ const CDL_QUERIES = [
   "CDL-B truck driver",
   "Class B CDL driver",
   "CDL-B delivery driver",
-  "ELD technician trucking",
-  "diesel mechanic truck fleet",
+  // Dispatch
+  "freight dispatcher trucking",
   "fleet dispatcher trucking",
-  "freight dispatcher CDL",
+  "load planner trucking company",
+  "logistics coordinator trucking",
+  // ELD & Telematics
+  "ELD technician trucking fleet",
+  "telematics specialist trucking",
+  "Omnitracs technician fleet",
+  // Safety & Compliance
+  "DOT compliance officer trucking",
+  "fleet safety manager",
+  "CDL driver trainer",
+  "transportation safety coordinator",
+  // Maintenance
+  "diesel mechanic truck fleet",
+  "fleet technician heavy truck",
+  "preventive maintenance technician trucking",
+  // Operations
+  "terminal manager trucking",
+  "fleet manager trucking company",
+  "transportation operations coordinator",
 ];
 
 function detectEquipment(text: string): string {

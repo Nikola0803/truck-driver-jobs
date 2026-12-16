@@ -228,96 +228,6 @@ export default function AnalyticsPage() {
 
       <AnalyticsTabs />
 
-      {/* Stat cards */}
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-        <StatCard label="Unique Visitors" value={(site?.visitors ?? 0).toLocaleString()} sub={`last ${days} days`} icon="ri-user-line" />
-        <StatCard label="Page Views" value={(site?.pageviews ?? 0).toLocaleString()} sub={`${(site && site.visitors ? (site.pageviews / site.visitors).toFixed(1) : "—")} pages/visitor`} icon="ri-pages-line" />
-        <StatCard label="Leads (Period)" value={(site?.totalLeads ?? 0).toLocaleString()} sub={`last ${days} days`} icon="ri-user-add-line" />
-        <StatCard label="Leads This Week" value={platform.leadsLast7.toLocaleString()} sub="last 7 days" icon="ri-line-chart-line" />
-        <StatCard label="Active Jobs" value={platform.activeJobs.toLocaleString()} sub={`${platform.totalJobs.toLocaleString()} total`} icon="ri-briefcase-line" />
-        <StatCard label="Direct Traffic" value={(site?.directVisits ?? 0).toLocaleString()} sub="no referrer" icon="ri-compass-line" />
-      </div>
-
-      {/* Main chart */}
-      <div className="mb-6 rounded-xl border border-brand-border bg-brand-surface p-5">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-heading text-sm font-bold text-brand-text">Traffic &amp; Leads Over Time</h3>
-          <div className="flex gap-1">
-            {METRIC_OPTS.map((m) => (
-              <button key={m.key} onClick={() => setChartMetric(m.key)}
-                className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                  chartMetric === m.key
-                    ? "border-brand-orange bg-brand-orange-light text-brand-orange"
-                    : "border-brand-border text-brand-text-muted hover:text-brand-text"
-                }`}>
-                {m.label}
-              </button>
-            ))}
-          </div>
-        </div>
-        {siteLoading ? (
-          <div className="flex h-48 items-center justify-center">
-            <div className="h-6 w-6 animate-spin rounded-full border-2 border-brand-border border-t-brand-orange" />
-          </div>
-        ) : chartData.length === 0 ? (
-          <div className="flex h-48 items-center justify-center text-sm text-brand-text-muted">No data for this period yet.</div>
-        ) : (
-          <ResponsiveContainer width="100%" height={240}>
-            <AreaChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-              <defs>
-                <linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor={activeMetric.color} stopOpacity={0.3} />
-                  <stop offset="95%" stopColor={activeMetric.color} stopOpacity={0.02} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" vertical={false} />
-              <XAxis dataKey="day" tick={{ fontSize: 11, fill: "#9ca3af" }} axisLine={false} tickLine={false} minTickGap={20} />
-              <YAxis width={40} tick={{ fontSize: 11, fill: "#9ca3af" }} axisLine={false} tickLine={false} />
-              <Tooltip
-                contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid #e5e7eb" }}
-                labelStyle={{ fontWeight: 600 }}
-              />
-              <Area
-                type="monotone"
-                dataKey={chartMetric}
-                name={activeMetric.label}
-                stroke={activeMetric.color}
-                fill="url(#areaFill)"
-                strokeWidth={2}
-                dot={false}
-              />
-            </AreaChart>
-          </ResponsiveContainer>
-        )}
-      </div>
-
-      {/* Panels row 1: Sources + Pages */}
-      <div className="mb-6 grid gap-4 lg:grid-cols-2">
-        <Panel
-          title="Traffic Sources"
-          tabs={[{ label: "Referrers", key: "referrer" }, { label: "UTM", key: "utm" }]}
-          activeTab={sourceTab}
-          onTab={(k) => setSourceTab(k as SourceTab)}
-          rows={sourceRows.map((r) => ({ key: r.key, value: r.value }))}
-          total={site?.visitors ?? 1}
-          extraLabel="Visits"
-          empty="No referrer data yet — mostly direct traffic."
-        />
-        <Panel
-          title="Top Pages"
-          tabs={[{ label: "All Pages", key: "all" }, { label: "Job Views", key: "jobs" }]}
-          activeTab={pageTab}
-          onTab={(k) => setPageTab(k as PageTab)}
-          rows={pageRows.map((r) => ({ key: r.key, value: r.value, extra: r.extra }))}
-          total={site?.pageviews ?? 1}
-          extraLabel="Views"
-          empty="No page views yet."
-        />
-      </div>
-
-      {/* Panels row 2: Job categories + CDL class */}
-      <div className="mb-6 grid gap-4 lg:grid-cols-2">
-        {/* Job categories bar chart — driving vs office separated */}
         <div className="rounded-xl border border-brand-border bg-brand-surface p-5">
           <h3 className="mb-3 font-heading text-sm font-bold text-brand-text">Active Jobs by Category</h3>
           {!site || site.categoryStats.length === 0 ? (
@@ -389,7 +299,6 @@ export default function AnalyticsPage() {
             </ResponsiveContainer>
           )}
         </div>
-      </div>
 
       {/* Google Search Console */}
       <div className="mb-6 rounded-xl border border-brand-border bg-brand-surface p-6">

@@ -27,6 +27,7 @@ export interface Job {
   isAggregated?: boolean;
   sourceCarrier?: string;
   externalApplyUrl?: string;
+  status?: string;
 }
 
 const CITIES: { city: string; state: string; weight: number }[] = [

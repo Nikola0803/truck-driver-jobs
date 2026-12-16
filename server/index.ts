@@ -863,6 +863,31 @@ app.onError((err, c) => {
   return c.json({ message: "Server error" }, 500);
 });
 
+// GET /api/jobs/meta — filter metadata (counts by category, employers, remote/office)
+app.get("/api/jobs/meta", (c) => {
+  const categories = db.prepare(
+    "SELECT COALESCE(category, 'CDL Driving') as name, COUNT(*) as count FROM jobs WHERE status='active' GROUP BY name ORDER BY count DESC"
+  ).all() as { name: string; count: number }[];
+
+  const employers = (db.prepare(
+    "SELECT company FROM jobs WHERE status='active' AND company IS NOT NULL AND company != '' GROUP BY company ORDER BY COUNT(*) DESC LIMIT 100"
+  ).all() as { company: string }[]).map(r => r.company);
+
+  const locRow = db.prepare(`
+    SELECT
+      COUNT(CASE WHEN LOWER(COALESCE(location,'')) LIKE '%remote%' OR LOWER(COALESCE(description,'')) LIKE '%remote%' OR LOWER(COALESCE(description,'')) LIKE '%work from home%' THEN 1 END) as remote_count,
+      COUNT(*) as total
+    FROM jobs WHERE status='active'
+  `).get() as { remote_count: number; total: number };
+
+  const location_types = [
+    { name: "Remote", count: locRow.remote_count },
+    { name: "Office", count: locRow.total - locRow.remote_count },
+  ];
+
+  return c.json({ categories, employers, location_types });
+});
+
 // GET /api/:table
 app.get("/api/:table", (c) => {
   const table = c.req.param("table");

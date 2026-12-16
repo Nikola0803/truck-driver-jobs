@@ -1,4 +1,5 @@
 import type { ScrapedJob } from "./types.js";
+import { keepTruckingJobs } from "./relevance.js";
 
 const BASE = "https://jsearch.p.rapidapi.com/search-v2";
 
@@ -172,5 +173,5 @@ export async function fetchJSearchJobs(rapidApiKey: string): Promise<ScrapedJob[
   }
 
   console.log(`[JSearch] Fetched ${results.length} unique CDL jobs`);
-  return results;
+  return keepTruckingJobs(results, "JSearch");
 }

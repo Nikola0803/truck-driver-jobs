@@ -1,4 +1,5 @@
 import type { CarrierConfig, ScrapedJob, ScrapeResult } from "./types.js";
+import { keepTruckingJobs } from "./relevance.js";
 
 const BOT_UA = "TruckDriverJobsBot/1.0 (job aggregator; +https://truckdriverjobs.co)";
 const FETCH_TIMEOUT_MS = 20_000;
@@ -217,6 +218,7 @@ export async function scrapeCarrier(config: CarrierConfig): Promise<ScrapeResult
     if (config.strategy === "schema-org") {
       jobs = await runSchemaOrg(config);
     }
+    jobs = keepTruckingJobs(jobs, config.name);
     return { carrier: config.name, url: config.url, jobs, scrapedAt };
   } catch (err: any) {
     return { carrier: config.name, url: config.url, jobs: [], error: err.message, scrapedAt };

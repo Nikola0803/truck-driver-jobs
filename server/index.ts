@@ -20,6 +20,7 @@ import { fetchJSearchJobs } from "./scrapers/jsearch.js";
 import { fetchIndeedJobs } from "./scrapers/indeed-rss.js";
 import { fetchJobDataLakeJobs } from "./scrapers/jobdatalake.js";
 import { fetchSerpApiJobs } from "./scrapers/serpapi.js";
+import { registerExtraSources } from "./extraSources.js";
 import type { ScrapedJob } from "./scrapers/types.js";
 import {
   sendAdminLeadAlert,
@@ -2759,6 +2760,10 @@ if (existsSync(STATIC_DIR)) {
     console.log(`[Startup] DB healthy — ${activeCount} active jobs`);
   }
 }
+
+// Extra job sources (CPC XML feeds, Jooble, nightly JobDataLake/SerpApi)
+// and the nightly off-topic cleanup. See server/extraSources.ts.
+registerExtraSources({ db, upsertJobs });
 
 // ────────────────────────────────────────────────────────────────────────
 const PORT = Number(process.env.PORT ?? 3001);

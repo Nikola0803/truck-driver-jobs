@@ -6,6 +6,7 @@
  * Params: query, per_page, page, country
  */
 import type { ScrapedJob } from "./types.js";
+import { keepTruckingJobs } from "./relevance.js";
 
 const BASE = "https://api.jobdatalake.com/v1/jobs";
 
@@ -163,5 +164,5 @@ export async function fetchJobDataLakeJobs(apiKey: string): Promise<ScrapedJob[]
   }
 
   console.log(`[JobDataLake] Fetched ${results.length} unique jobs`);
-  return results;
+  return keepTruckingJobs(results, "JobDataLake");
 }

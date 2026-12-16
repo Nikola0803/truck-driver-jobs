@@ -1,11 +1,12 @@
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import Navbar from "@/components/feature/Navbar";
 import SeoHead from "@/components/feature/SeoHead";
 
 export default function Login() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { signIn } = useAuth();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -16,12 +17,19 @@ export default function Login() {
     e.preventDefault();
     setError("");
     setLoading(true);
-    const { error: err } = await signIn(email, password);
+    const { data, error: err } = await signIn(email, password);
     setLoading(false);
     if (err) {
       setError(err.message);
     } else {
-      navigate("/");
+      const from = (location.state as any)?.from;
+      if (from) {
+        navigate(from, { replace: true });
+      } else if (data?.user?.is_admin) {
+        navigate("/admin", { replace: true });
+      } else {
+        navigate("/", { replace: true });
+      }
     }
   };
 

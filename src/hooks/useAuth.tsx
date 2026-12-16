@@ -27,7 +27,7 @@ interface AuthContextType {
   profile: Profile | null;
   isAdmin: boolean;
   loading: boolean;
-  signIn: (email: string, password: string) => Promise<{ error: Error | null }>;
+  signIn: (email: string, password: string) => Promise<{ data: { user: LocalUser | null } | null; error: Error | null }>;
   signUp: (email: string, password: string, profileData: Partial<Profile>) => Promise<{ error: Error | null }>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
@@ -76,10 +76,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const signIn = async (email: string, password: string): Promise<{ error: Error | null }> => {
-    const { error } = await db.auth.signInWithPassword({ email, password });
-    if (error) return { error: new Error(error.message) };
-    return { error: null };
+  const signIn = async (email: string, password: string): Promise<{ data: { user: LocalUser | null } | null; error: Error | null }> => {
+    const { data, error } = await db.auth.signInWithPassword({ email, password });
+    if (error) return { data: null, error: new Error(error.message) };
+    return { data: { user: data?.user ?? null }, error: null };
   };
 
   const signUp = async (

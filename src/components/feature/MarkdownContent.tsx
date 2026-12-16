@@ -111,8 +111,6 @@ function renderInlineTokens(tokens: InlineToken[]): React.ReactNode[] {
             {t.value}
           </a>
         );
-      default:
-        return <Fragment key={i}>{t.value}</Fragment>;
     }
   });
 }

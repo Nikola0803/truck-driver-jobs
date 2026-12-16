@@ -4,6 +4,7 @@
  * API: GET https://serpapi.com/search.json?engine=google_jobs&q=...&api_key=...
  */
 import type { ScrapedJob } from "./types.js";
+import { keepTruckingJobs } from "./relevance.js";
 
 const BASE = "https://serpapi.com/search.json";
 
@@ -165,5 +166,5 @@ export async function fetchSerpApiJobs(apiKey: string): Promise<ScrapedJob[]> {
   }
 
   console.log(`[SerpApi] Fetched ${results.length} unique jobs`);
-  return results;
+  return keepTruckingJobs(results, "SerpApi");
 }

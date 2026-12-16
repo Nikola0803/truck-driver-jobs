@@ -6,7 +6,7 @@ import SeoHead from "@/components/feature/SeoHead";
 import ApplyModal from "@/components/feature/ApplyModal";
 import { dbJobToJob } from "@/lib/jobMapper";
 import { resolveSlug } from "@/lib/seoSlugs";
-import { STATE_CONTENT, EQUIPMENT_CONTENT } from "@/lib/landingPageContent";
+import { STATE_CONTENT, EQUIPMENT_CONTENT, ROUTE_CONTENT } from "@/lib/landingPageContent";
 import SITE_URL from "@/lib/siteUrl";
 import type { Job } from "@/mocks/jobs";
 
@@ -27,8 +27,10 @@ export default function CdlJobsPage() {
     const params = new URLSearchParams({ status: "eq.active", limit: "100" });
     if (resolved.type === "state") {
       params.set("state", `in.(${resolved.state.abbr},${resolved.state.name})`);
-    } else {
+    } else if (resolved.type === "equipment") {
       params.set("equipment", `eq.${resolved.equipment.dbValue}`);
+    } else {
+      params.set("route_type", `eq.${resolved.route.dbValue}`);
     }
     fetch(`/api/jobs?${params}`)
       .then((r) => r.json())
@@ -53,16 +55,25 @@ export default function CdlJobsPage() {
   }
 
   const isState = resolved.type === "state";
-  const label = isState ? resolved.state.name : resolved.equipment.label;
+  const isRoute = resolved.type === "route";
+  const label = isState
+    ? resolved.state.name
+    : isRoute
+    ? resolved.route.label
+    : resolved.equipment.label;
   const pageTitle = isState
     ? `CDL Jobs in ${label} (${new Date().getFullYear()})`
+    : isRoute
+    ? `${label} Truck Driving Jobs — ${resolved.route.shortDesc} CDL Positions`
     : `${label} CDL Truck Driving Jobs`;
   const metaDesc = isState
     ? `Find CDL-A truck driving jobs in ${label}. Browse ${jobs.length || "active"} verified positions from top carriers. No resume needed — apply in 30 seconds and get a recruiter callback within 72 hours.`
+    : isRoute
+    ? `Find ${label} CDL-A truck driving jobs (${resolved.route.shortDesc}). Browse ${jobs.length || "active"} verified positions from top carriers. Apply in 30 seconds — no resume needed.`
     : `Find ${label} CDL-A truck driving jobs across the US. Browse ${jobs.length || "active"} verified ${label} positions with top carriers. Apply in 30 seconds — no resume needed.`;
   const canonical = `${SITE_URL}/cdl-jobs/${slug}`;
 
-  const content = isState ? STATE_CONTENT[slug] : EQUIPMENT_CONTENT[slug];
+  const content = isState ? STATE_CONTENT[slug] : isRoute ? ROUTE_CONTENT[slug] : EQUIPMENT_CONTENT[slug];
 
   const faqSchema = content?.faq
     ? {
@@ -88,7 +99,7 @@ export default function CdlJobsPage() {
       <SeoHead
         title={pageTitle}
         description={metaDesc}
-        keywords={`CDL jobs ${label}, truck driver jobs ${label}, ${isState ? label : ""} trucking jobs, Class A CDL ${label}, CDL-A ${label}`}
+        keywords={`CDL jobs ${label}, truck driver jobs ${label}, ${isState ? label : isRoute ? resolved.route.shortDesc : ""} trucking jobs, Class A CDL ${label}, CDL-A ${label}`}
         canonicalUrl={canonical}
         jsonLd={[
           {
@@ -129,10 +140,10 @@ export default function CdlJobsPage() {
         <div className="mb-10">
           <div className="inline-flex items-center gap-2 rounded-full bg-brand-orange-light px-3 py-1 text-xs font-bold uppercase tracking-wider text-brand-orange mb-3">
             <i className="ri-truck-line" />
-            {isState ? "State Guide" : "Equipment Type"}
+            {isState ? "State Guide" : isRoute ? "Route Type" : "Equipment Type"}
           </div>
           <h1 className="font-heading text-3xl font-bold text-brand-text md:text-4xl lg:text-5xl">
-            {isState ? `CDL Jobs in ${label}` : `${label} Truck Driver Jobs`}
+            {isState ? `CDL Jobs in ${label}` : isRoute ? `${label} Truck Driving Jobs` : `${label} Truck Driver Jobs`}
           </h1>
           <p className="mt-3 max-w-2xl text-base text-brand-text-secondary">
             {loading
@@ -148,6 +159,15 @@ export default function CdlJobsPage() {
                 <Link key={eq} to={`/cdl-jobs/${eq}`}
                   className="rounded-full border border-brand-border bg-brand-surface px-3 py-1 text-xs font-medium text-brand-text-secondary transition-colors hover:border-brand-orange hover:text-brand-orange capitalize">
                   {eq.replace("-", " ")} jobs
+                </Link>
+              ))}
+            </div>
+          ) : isRoute ? (
+            <div className="mt-5 flex flex-wrap gap-2">
+              {[["otr","OTR"],["regional","Regional"],["local","Local"],["dedicated","Dedicated"]].map(([r, name]) => (
+                <Link key={r} to={`/cdl-jobs/${r}`}
+                  className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${slug === r ? "border-brand-orange bg-brand-orange-light text-brand-orange" : "border-brand-border bg-brand-surface text-brand-text-secondary hover:border-brand-orange hover:text-brand-orange"}`}>
+                  {name}
                 </Link>
               ))}
             </div>
@@ -247,6 +267,8 @@ export default function CdlJobsPage() {
             <h2 className="font-heading text-2xl font-bold text-brand-text md:text-3xl">
               {isState
                 ? `Truck Driving Jobs in ${label}: Market Overview`
+                : isRoute
+                ? `${label} Truck Driving: What You Need to Know`
                 : `${label} Trucking: What You Need to Know`}
             </h2>
             <p className="mt-4 text-base leading-relaxed text-brand-text-secondary max-w-3xl">

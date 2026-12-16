@@ -48,6 +48,58 @@ export default function ScraperPage() {
   const [importResult, setImportResult] = useState<{ inserted: number; updated: number } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
 
+  // Run All state
+  const [runAllLoading, setRunAllLoading] = useState(false);
+  const [runAllResult, setRunAllResult] = useState<{ totalInserted: number; totalUpdated: number; summary: Record<string, any> } | null>(null);
+  const [runAllError, setRunAllError] = useState("");
+  const [carriersAutoRunning, setCarriersAutoRunning] = useState(false);
+  const [carriersAutoMsg, setCarriersAutoMsg] = useState("");
+
+  const runAll = async () => {
+    setRunAllLoading(true);
+    setRunAllResult(null);
+    setRunAllError("");
+    try {
+      const res = await fetch("/api/admin/scrape/all", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${localStorage.getItem("tdj_token")}`,
+        },
+      });
+      const data = await res.json();
+      if (!res.ok) { setRunAllError(data.message ?? "Failed"); return; }
+      setRunAllResult({ totalInserted: data.totalInserted, totalUpdated: data.totalUpdated, summary: data.summary });
+      await loadCarriers();
+    } catch {
+      setRunAllError("Network error — is the server running?");
+    } finally {
+      setRunAllLoading(false);
+    }
+  };
+
+  const runCarriersAuto = async () => {
+    setCarriersAutoRunning(true);
+    setCarriersAutoMsg("");
+    try {
+      const res = await fetch("/api/admin/scrape/carriers/auto", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${localStorage.getItem("tdj_token")}`,
+        },
+      });
+      const data = await res.json();
+      setCarriersAutoMsg(data.message ?? "Carriers scraping in background — check server logs.");
+      // Refresh carrier list after a delay to show updated counts
+      setTimeout(() => loadCarriers(), 15000);
+    } catch {
+      setCarriersAutoMsg("Network error — is the server running?");
+    } finally {
+      setCarriersAutoRunning(false);
+    }
+  };
+
   // Adzuna state
   const [adzunaRunning, setAdzunaRunning] = useState(false);
   const [adzunaResult, setAdzunaResult] = useState<{ total: number; inserted: number; updated: number } | null>(null);
@@ -174,6 +226,16 @@ export default function ScraperPage() {
   const [careerjetResult, setCareerjetResult] = useState<{ total: number; inserted: number; updated: number } | null>(null);
   const [careerjetError, setCareerjetError] = useState("");
 
+  // JobDataLake state
+  const [jdlRunning, setJdlRunning] = useState(false);
+  const [jdlResult, setJdlResult] = useState<{ total: number; inserted: number; updated: number } | null>(null);
+  const [jdlError, setJdlError] = useState("");
+
+  // SerpApi state
+  const [serpRunning, setSerpRunning] = useState(false);
+  const [serpResult, setSerpResult] = useState<{ total: number; inserted: number; updated: number } | null>(null);
+  const [serpError, setSerpError] = useState("");
+
   const runCareerjet = async () => {
     setCareerjetRunning(true);
     setCareerjetResult(null);
@@ -219,6 +281,54 @@ export default function ScraperPage() {
       setAdzunaError("Network error — is the server running?");
     } finally {
       setAdzunaRunning(false);
+    }
+  };
+
+  const runJobDataLake = async () => {
+    setJdlRunning(true);
+    setJdlResult(null);
+    setJdlError("");
+    try {
+      const res = await fetch("/api/admin/scrape/jobdatalake", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${localStorage.getItem("tdj_token")}`,
+        },
+        body: JSON.stringify({ import: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) { setJdlError(data.message ?? "Failed"); return; }
+      setJdlResult({ total: data.total, inserted: data.inserted, updated: data.updated });
+      await loadCarriers();
+    } catch {
+      setJdlError("Network error — is the server running?");
+    } finally {
+      setJdlRunning(false);
+    }
+  };
+
+  const runSerpApi = async () => {
+    setSerpRunning(true);
+    setSerpResult(null);
+    setSerpError("");
+    try {
+      const res = await fetch("/api/admin/scrape/serpapi", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${localStorage.getItem("tdj_token")}`,
+        },
+        body: JSON.stringify({ import: true }),
+      });
+      const data = await res.json();
+      if (!res.ok) { setSerpError(data.message ?? "Failed"); return; }
+      setSerpResult({ total: data.total, inserted: data.inserted, updated: data.updated });
+      await loadCarriers();
+    } catch {
+      setSerpError("Network error — is the server running?");
+    } finally {
+      setSerpRunning(false);
     }
   };
 
@@ -323,6 +433,74 @@ export default function ScraperPage() {
           Scrape publicly available CDL job postings from carrier websites using their schema.org structured data.
           All sources are publicly accessible career pages — no authentication bypassed.
         </p>
+      </div>
+
+      {/* Quick Actions */}
+      <div className="mb-6 rounded-xl border-2 border-brand-orange/30 bg-brand-orange-light/20 p-5">
+        <div className="mb-4 flex items-center gap-3">
+          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-brand-orange/20">
+            <i className="ri-flashlight-line text-brand-orange" />
+          </div>
+          <div>
+            <p className="text-sm font-bold text-foreground-950">Quick Actions</p>
+            <p className="text-xs text-foreground-500">One-click to repopulate — use these if the DB is empty or stale</p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          {/* Run All API scrapers */}
+          <button
+            onClick={runAll}
+            disabled={runAllLoading}
+            className="flex items-center gap-2 rounded-lg bg-brand-orange px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-brand-orange-hover disabled:opacity-50"
+          >
+            {runAllLoading ? (
+              <><i className="ri-loader-4-line animate-spin" /> Running all scrapers…</>
+            ) : (
+              <><i className="ri-refresh-line" /> Run All API Scrapers</>
+            )}
+          </button>
+
+          {/* Auto-import all carriers */}
+          <button
+            onClick={runCarriersAuto}
+            disabled={carriersAutoRunning}
+            className="flex items-center gap-2 rounded-lg bg-primary-500 px-5 py-2.5 text-sm font-bold text-white transition-colors hover:bg-primary-600 disabled:opacity-50"
+          >
+            {carriersAutoRunning ? (
+              <><i className="ri-loader-4-line animate-spin" /> Starting…</>
+            ) : (
+              <><i className="ri-building-line" /> Auto-Import All 39 Carriers</>
+            )}
+          </button>
+        </div>
+
+        {runAllResult && (
+          <div className="mt-3 rounded-lg bg-green-50 border border-green-200 px-4 py-3">
+            <p className="text-sm font-semibold text-green-800">
+              <i className="ri-check-double-line mr-1" />
+              All scrapers done — {runAllResult.totalInserted} new jobs, {runAllResult.totalUpdated} updated
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {Object.entries(runAllResult.summary).map(([src, v]: [string, any]) => (
+                <span key={src} className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${v.total > 0 ? "bg-green-100 text-green-700" : "bg-gray-100 text-gray-500"}`}>
+                  {src}: {v.total > 0 ? `+${v.inserted}` : (v.skipped ? "skipped" : "0")}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {carriersAutoMsg && (
+          <div className="mt-3 rounded-lg bg-blue-50 border border-blue-200 px-4 py-2.5">
+            <p className="text-sm text-blue-700"><i className="ri-information-line mr-1" />{carriersAutoMsg}</p>
+          </div>
+        )}
+
+        {runAllError && (
+          <div className="mt-3 rounded-lg bg-red-50 border border-red-200 px-4 py-2.5">
+            <p className="text-sm text-red-600">{runAllError}</p>
+          </div>
+        )}
       </div>
 
       {/* API Sources */}
@@ -531,6 +709,72 @@ export default function ScraperPage() {
               {careerjetRunning ? (
                 <span className="flex items-center justify-center gap-2">
                   <i className="ri-loader-4-line animate-spin" /> Fetching CDL jobs...
+                </span>
+              ) : "Fetch + Import Jobs"}
+            </button>
+          </div>
+
+          {/* JobDataLake */}
+          <div className="rounded-lg border border-brand-border bg-brand-bg p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <p className="text-sm font-semibold text-foreground-950">JobDataLake</p>
+                <p className="text-xs text-foreground-500">CDL + ELD + Maintenance + Dispatch</p>
+              </div>
+              <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-[10px] font-bold text-purple-700">NEW</span>
+            </div>
+            {jdlResult && (
+              <div className="mb-3 rounded-lg bg-green-50 border border-green-200 px-3 py-2 text-xs text-green-700">
+                <i className="ri-check-line mr-1" />
+                Imported {jdlResult.total} jobs — {jdlResult.inserted} new, {jdlResult.updated} updated
+              </div>
+            )}
+            {jdlError && (
+              <div className="mb-3 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-600">
+                {jdlError}
+              </div>
+            )}
+            <button
+              onClick={runJobDataLake}
+              disabled={jdlRunning}
+              className="w-full rounded-lg bg-primary-500 py-2.5 text-xs font-bold uppercase tracking-wide text-white transition-colors hover:bg-primary-600 disabled:opacity-50"
+            >
+              {jdlRunning ? (
+                <span className="flex items-center justify-center gap-2">
+                  <i className="ri-loader-4-line animate-spin" /> Fetching jobs...
+                </span>
+              ) : "Fetch + Import Jobs"}
+            </button>
+          </div>
+
+          {/* SerpApi Google Jobs */}
+          <div className="rounded-lg border border-brand-border bg-brand-bg p-4">
+            <div className="mb-3 flex items-center justify-between">
+              <div>
+                <p className="text-sm font-semibold text-foreground-950">Google Jobs (SerpApi)</p>
+                <p className="text-xs text-foreground-500">Google's job index — broad coverage</p>
+              </div>
+              <span className="rounded-full bg-purple-100 px-2.5 py-0.5 text-[10px] font-bold text-purple-700">NEW</span>
+            </div>
+            {serpResult && (
+              <div className="mb-3 rounded-lg bg-green-50 border border-green-200 px-3 py-2 text-xs text-green-700">
+                <i className="ri-check-line mr-1" />
+                Imported {serpResult.total} jobs — {serpResult.inserted} new, {serpResult.updated} updated
+              </div>
+            )}
+            {serpError && (
+              <div className="mb-3 rounded-lg bg-red-50 border border-red-200 px-3 py-2 text-xs text-red-600">
+                {serpError}
+              </div>
+            )}
+            <button
+              onClick={runSerpApi}
+              disabled={serpRunning}
+              className="w-full rounded-lg bg-primary-500 py-2.5 text-xs font-bold uppercase tracking-wide text-white transition-colors hover:bg-primary-600 disabled:opacity-50"
+            >
+              {serpRunning ? (
+                <span className="flex items-center justify-center gap-2">
+                  <i className="ri-loader-4-line animate-spin" /> Fetching jobs...
                 </span>
               ) : "Fetch + Import Jobs"}
             </button>

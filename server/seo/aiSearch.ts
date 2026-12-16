@@ -35,11 +35,12 @@ export function toJobSlug(id: number, title: string, company: string): string {
 type ActiveJob = {
   id: number; title: string; company: string; location: string | null; state: string | null;
   route_type: string | null; equipment: string | null; pay_rate: string | null; created_at: string | null;
+  category: string | null;
 };
 
 function activeJobs(db: Database.Database, limit: number): ActiveJob[] {
   return db.prepare(
-    `SELECT id, title, company, location, state, route_type, equipment, pay_rate, created_at
+    `SELECT id, title, company, location, state, route_type, equipment, pay_rate, created_at, category
      FROM jobs WHERE status = 'active' ORDER BY created_at DESC LIMIT ?`
   ).all(limit) as ActiveJob[];
 }
@@ -55,7 +56,10 @@ export function buildLlmsTxt(db: Database.Database): string {
   const byState = new Map<string, number>();
   const byRoute = new Map<string, number>();
   const byEquip = new Map<string, number>();
+  const byCategory = new Map<string, number>();
   for (const j of jobs) {
+    const cat = j.category || "CDL Driving";
+    byCategory.set(cat, (byCategory.get(cat) ?? 0) + 1);
     const slug = stateSlug(stateCode(j));
     if (slug) byState.set(slug, (byState.get(slug) ?? 0) + 1);
     if (j.route_type) byRoute.set(j.route_type, (byRoute.get(j.route_type) ?? 0) + 1);
@@ -77,10 +81,17 @@ export function buildLlmsTxt(db: Database.Database): string {
       return `- [CDL jobs in ${name}](${DOMAIN}/cdl-jobs/${slug}): ${jobCount(n)}`;
     });
 
+  const drivingCount = byCategory.get("CDL Driving") ?? 0;
+  const officeLines = [...byCategory.entries()]
+    .filter(([cat]) => cat !== "CDL Driving")
+    .sort((a, b) => b[1] - a[1])
+    .map(([cat, n]) => `- [${cat} jobs at trucking companies](${DOMAIN}/jobs?type=office&category=${encodeURIComponent(cat)}): ${jobCount(n)}`);
+
   return [
     "# TruckDriverJobs.co",
     "",
-    `> Job board for CDL truck drivers in the United States. ${total} open truck driving jobs on ${today}, `
+    `> Job board for CDL truck drivers and the trucking industry in the United States. ${total} open jobs on ${today} `
+      + `(${drivingCount} of them driving jobs, the rest in dispatch, maintenance, safety, ELD and operations), `
       + "updated every night from carrier career sites and job feeds. Drivers can browse by state, route type "
       + "(OTR, regional, local, dedicated) and trailer type, and apply in about 30 seconds without a resume.",
     "",
@@ -89,7 +100,9 @@ export function buildLlmsTxt(db: Database.Database): string {
       + "employer are taken down. For the newest jobs as plain text, see the full list below.",
     "",
     "## Find jobs",
-    `- [All open CDL truck driving jobs](${DOMAIN}/jobs): ${total} jobs, newest first`,
+    `- [All open jobs](${DOMAIN}/jobs): ${total} jobs, newest first`,
+    `- [CDL driving jobs](${DOMAIN}/jobs?type=driving): ${jobCount(drivingCount)}`,
+    `- [Office and support jobs at trucking companies](${DOMAIN}/jobs?type=office): ${jobCount(total - drivingCount)}`,
     `- [Newest jobs as plain text](${DOMAIN}/llms-full.txt): title, company, location, pay and link for each job`,
     `- [Get matched to jobs](${DOMAIN}/match): answer a few questions and get matching jobs`,
     "",
@@ -102,6 +115,7 @@ export function buildLlmsTxt(db: Database.Database): string {
     "## By state",
     ...stateLines,
     "",
+    ...(officeLines.length ? ["## Office and support jobs by type", ...officeLines, ""] : []),
     "## For drivers and carriers",
     `- [Trucking career advice and pay guides](${DOMAIN}/blog)`,
     `- [Hiring drivers? Post jobs for carriers](${DOMAIN}/for-fleets)`,

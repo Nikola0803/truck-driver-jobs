@@ -9,6 +9,8 @@ Allow: /blog/
 Allow: /for-fleets
 Allow: /match
 Allow: /privacy
+Allow: /llms.txt
+Allow: /llms-full.txt
 
 Disallow: /admin
 Disallow: /dashboard
@@ -17,4 +19,27 @@ Disallow: /signup
 Disallow: /forgot-password
 Disallow: /api/
 
+# AI search and answer engines: welcome on public pages (same rules as above)
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: Bingbot
+Allow: /
+Allow: /llms.txt
+Allow: /llms-full.txt
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /login
+Disallow: /signup
+Disallow: /forgot-password
+Disallow: /api/
+
+# Plain-text site summary for AI assistants: https://truckdriverjobs.co/llms.txt
 Sitemap: https://truckdriverjobs.co/sitemap.xml

@@ -40,11 +40,16 @@ const QUERIES = [
   "dedicated truck driver CDL",
   "owner operator CDL",
   "OTR truck driver CDL",
+  "CDL-C driver",
+  "Class C CDL driver",
+  "local CDL-A driver",
+  "CDL-A regional driver",
   // Expanded categories
   "ELD technician trucking",
   "diesel mechanic truck",
   "fleet dispatcher trucking",
   "freight dispatcher CDL",
+  "DOT compliance specialist",
 ];
 
 function detectEquipment(text: string): string {

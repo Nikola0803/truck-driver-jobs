@@ -462,15 +462,62 @@ app.get("/api/admin/analytics/site", (c) => {
      GROUP BY utm_source ORDER BY visits DESC LIMIT 10`
   ).all();
 
+  const utmCampaigns = db.prepare(
+    `SELECT utm_campaign, COUNT(*) as visits
+     FROM analytics_events
+     WHERE event_type = 'pageview' AND created_at >= ${since}
+       AND utm_campaign IS NOT NULL AND utm_campaign != ''
+     GROUP BY utm_campaign ORDER BY visits DESC LIMIT 10`
+  ).all();
+
+  const leadsByDay = db.prepare(
+    `SELECT date(created_at) as day, COUNT(*) as leads
+     FROM leads WHERE created_at >= ${since}
+     GROUP BY day ORDER BY day ASC`
+  ).all();
+
+  const leadTotals = db.prepare(
+    `SELECT COUNT(*) as total FROM leads WHERE created_at >= ${since}`
+  ).get() as { total: number };
+
+  const jobViewsByPath = db.prepare(
+    `SELECT path, COUNT(*) as views
+     FROM analytics_events
+     WHERE event_type = 'pageview' AND path LIKE '/jobs/%' AND created_at >= ${since}
+     GROUP BY path ORDER BY views DESC LIMIT 10`
+  ).all();
+
+  const categoryStats = db.prepare(
+    `SELECT category, COUNT(*) as count FROM jobs WHERE status = 'active' AND category IS NOT NULL
+     GROUP BY category ORDER BY count DESC`
+  ).all();
+
+  const cdlClassStats = db.prepare(
+    `SELECT cdl_class, COUNT(*) as count FROM jobs WHERE status = 'active' AND cdl_class IS NOT NULL
+     GROUP BY cdl_class ORDER BY count DESC`
+  ).all();
+
+  const leadCdlStats = db.prepare(
+    `SELECT cdl_class, COUNT(*) as count FROM leads WHERE created_at >= ${since}
+     GROUP BY cdl_class ORDER BY count DESC`
+  ).all();
+
   return c.json({
     days,
     pageviews: totals.pageviews ?? 0,
     visitors: totals.visitors ?? 0,
     directVisits: directCount.c ?? 0,
+    totalLeads: leadTotals.total ?? 0,
     byDay,
+    leadsByDay,
     topPages,
     topReferrers,
     utmSources,
+    utmCampaigns,
+    jobViewsByPath,
+    categoryStats,
+    cdlClassStats,
+    leadCdlStats,
   });
 });
 
@@ -1639,6 +1686,27 @@ app.get("/sitemap.xml", (c) => {
 });
 
 // ────────────────────────────────────────────────────────────────────────
+// Category + CDL-class detection helpers
+// ────────────────────────────────────────────────────────────────────────
+function detectCategory(title: string, description?: string | null): string {
+  const t = (title + " " + (description ?? "")).toLowerCase();
+  if (/dispatch|coordinator|freight broker|logistics coordinator|load planner/.test(t)) return "Dispatch";
+  if (/mechanic|technician|maintenance|lube|service tech|diesel tech|eld tech|telematics|fleet tech/.test(t)) return "Maintenance";
+  if (/eld|electronic log|telematics|compliance spec|dot compliance/.test(t)) return "ELD Support";
+  return "CDL Driving";
+}
+
+function detectCdlClass(title: string, description?: string | null): string {
+  const t = (title + " " + (description ?? "")).toLowerCase();
+  if (/cdl[\s-]?a\b|class a\b|class-a/.test(t)) return "A";
+  if (/cdl[\s-]?b\b|class b\b|class-b/.test(t)) return "B";
+  if (/cdl[\s-]?c\b|class c\b|class-c/.test(t)) return "C";
+  if (/no cdl|non-cdl|cdl not required|cdl preferred/.test(t)) return "Non-CDL";
+  if (/cdl/.test(t)) return "A"; // default CDL mention → Class A
+  return "Non-CDL";
+}
+
+// ────────────────────────────────────────────────────────────────────────
 // Shared helper: upsert an array of ScrapedJobs into the DB
 // ────────────────────────────────────────────────────────────────────────
 function upsertJobs(jobs: ScrapedJob[]): { inserted: number; updated: number } {
@@ -1650,6 +1718,8 @@ function upsertJobs(jobs: ScrapedJob[]): { inserted: number; updated: number } {
     const existing = db.prepare(
       "SELECT id FROM jobs WHERE title = ? AND company = ? AND LOWER(TRIM(location)) = ? LIMIT 1"
     ).get(job.title, job.company, normalizedLocation) as any;
+    const category = detectCategory(job.title, job.description);
+    const cdlClass = detectCdlClass(job.title, job.description);
     const row = {
       title: job.title,
       company: job.company,
@@ -1670,13 +1740,17 @@ function upsertJobs(jobs: ScrapedJob[]): { inserted: number; updated: number } {
       is_aggregated: 1,
       scraped_at: now,
       status: "active",
+      category,
+      cdl_class: cdlClass,
     };
     if (existing) {
       db.prepare(
         `UPDATE jobs SET route_type=?, equipment=?, home_time=?, description=?,
-         pay_rate=?, pay_period=?, source_url=?, status='active', scraped_at=?, updated_at=? WHERE id=?`
+         pay_rate=?, pay_period=?, source_url=?, status='active', scraped_at=?,
+         category=?, cdl_class=?, updated_at=? WHERE id=?`
       ).run(row.route_type, row.equipment, row.home_time, row.description,
-            row.pay_rate, row.pay_period, row.source_url, now, now, existing.id);
+            row.pay_rate, row.pay_period, row.source_url, now,
+            category, cdlClass, now, existing.id);
       updated++;
     } else {
       const cols = Object.keys(row);

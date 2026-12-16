@@ -23,6 +23,16 @@ interface BlogPostPreview {
   image_url: string | null;
 }
 
+const CATEGORIES = [
+  { name: "All", icon: "🔍" },
+  { name: "CDL Driving", icon: "🚛" },
+  { name: "Dispatch", icon: "📋" },
+  { name: "Maintenance", icon: "🔧" },
+  { name: "ELD & Telematics", icon: "📡" },
+  { name: "Safety & Compliance", icon: "🛡️" },
+  { name: "Operations", icon: "📊" },
+];
+
 export default function Home() {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -31,7 +41,10 @@ export default function Home() {
   const [blogPosts, setBlogPosts] = useState<BlogPostPreview[]>([]);
   const [blogLoading, setBlogLoading] = useState(true);
   const [featuredJobs, setFeaturedJobs] = useState<Job[]>([]);
+  const [allFeaturedJobs, setAllFeaturedJobs] = useState<Job[]>([]);
   const [totalJobCount, setTotalJobCount] = useState(0);
+  const [categoryCounts, setCategoryCounts] = useState<Record<string, number>>({});
+  const [selectedCategory, setSelectedCategory] = useState("All");
   const [applyJobId, setApplyJobId] = useState("");
   const [applyJobTitle, setApplyJobTitle] = useState("");
   const [applyJobCompany, setApplyJobCompany] = useState("");
@@ -46,13 +59,24 @@ export default function Home() {
           .select("*")
           .eq("status", "active")
           .order("created_at", { ascending: false })
-          .limit(6),
+          .limit(24),
         db
           .from("jobs")
           .select("id", { count: "exact", head: true })
           .eq("status", "active"),
       ]);
-      if (featuredRes.data) setFeaturedJobs(featuredRes.data.map(dbJobToJob));
+      if (featuredRes.data) {
+        const jobs = featuredRes.data.map(dbJobToJob);
+        setAllFeaturedJobs(jobs);
+        setFeaturedJobs(jobs.slice(0, 6));
+        // Count by category
+        const counts: Record<string, number> = {};
+        for (const j of jobs) {
+          const cat = (j as any).category || "CDL Driving";
+          counts[cat] = (counts[cat] || 0) + 1;
+        }
+        setCategoryCounts(counts);
+      }
       if (countRes.count !== null) setTotalJobCount(countRes.count);
     }
     fetchJobs();
@@ -72,6 +96,14 @@ export default function Home() {
     }
     fetchPosts();
   }, []);
+
+  useEffect(() => {
+    if (selectedCategory === "All") {
+      setFeaturedJobs(allFeaturedJobs.slice(0, 6));
+    } else {
+      setFeaturedJobs(allFeaturedJobs.filter((j) => (j as any).category === selectedCategory).slice(0, 6));
+    }
+  }, [selectedCategory, allFeaturedJobs]);
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -159,7 +191,7 @@ export default function Home() {
                 <div className="mx-auto lg:mx-0 mb-5 inline-flex items-center gap-2 rounded-full border border-brand-border bg-brand-surface px-4 py-2">
                   <span className="h-2 w-2 rounded-full bg-brand-orange" />
                   <span className="text-xs font-semibold uppercase tracking-wider text-brand-text-secondary">
-                    {totalJobCount} CDL jobs across America &middot; Updated today
+                    {totalJobCount} trucking jobs across America &middot; Updated today
                   </span>
                 </div>
 
@@ -272,19 +304,52 @@ export default function Home() {
         </div>
       </section>
 
+      {/* BROWSE BY CATEGORY */}
+      <section className="bg-brand-bg px-6 py-10 md:px-10">
+        <div className="mx-auto max-w-7xl">
+          <div className="mb-6 text-center">
+            <span className="mb-1 block text-xs font-bold uppercase tracking-wider text-brand-orange">Explore by Role</span>
+            <h2 className="font-heading text-2xl font-bold text-brand-text md:text-3xl">
+              Trucking Industry <span className="text-brand-orange">Careers</span>
+            </h2>
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {CATEGORIES.filter((c) => c.name !== "All").map((cat) => {
+              const count = categoryCounts[cat.name] || 0;
+              return (
+                <button
+                  key={cat.name}
+                  onClick={() => {
+                    setSelectedCategory(cat.name);
+                    document.getElementById("jobs")?.scrollIntoView({ behavior: "smooth" });
+                  }}
+                  className="flex flex-col items-center gap-2 rounded-xl border border-brand-border bg-brand-surface p-4 text-center transition-all hover:-translate-y-0.5 hover:border-brand-orange/40 hover:shadow-sm"
+                >
+                  <span className="text-2xl">{cat.icon}</span>
+                  <span className="text-xs font-semibold text-brand-text">{cat.name}</span>
+                  {count > 0 && (
+                    <span className="text-[10px] text-brand-text-muted">{count} jobs</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
       {/* FEATURED JOBS PREVIEW — SEO Directory Style */}
       <section id="jobs" className="bg-brand-surface px-6 py-14 md:px-10 md:py-20">
         <div className="mx-auto max-w-7xl">
-          <div className="mb-8 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-end">
+          <div className="mb-6 flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-end">
             <div>
               <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-brand-orange">
                 Featured Positions
               </span>
               <h2 className="font-heading text-3xl font-bold text-brand-text md:text-4xl">
-                Browse <span className="text-brand-orange">CDL Jobs</span>
+                Browse <span className="text-brand-orange">Trucking Jobs</span>
               </h2>
               <p className="mt-2 max-w-xl text-sm text-brand-text-secondary">
-                {totalJobCount} vetted trucking positions from top carriers across the United States.
+                {totalJobCount} vetted positions across CDL driving, dispatch, maintenance & more.
                 No resume needed — apply in 30 seconds.
               </p>
             </div>
@@ -296,6 +361,24 @@ export default function Home() {
                 View All Jobs
               </Link>
             </div>
+          </div>
+
+          {/* Category filter chips */}
+          <div className="mb-6 flex flex-wrap gap-2">
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat.name}
+                onClick={() => setSelectedCategory(cat.name)}
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  selectedCategory === cat.name
+                    ? "border-brand-orange bg-brand-orange text-white"
+                    : "border-brand-border bg-brand-bg text-brand-text-secondary hover:border-brand-orange hover:text-brand-orange"
+                }`}
+              >
+                <span>{cat.icon}</span>
+                {cat.name}
+              </button>
+            ))}
           </div>
 
           {/* Job Preview Grid */}

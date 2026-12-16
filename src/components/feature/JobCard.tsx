@@ -120,6 +120,11 @@ export default function JobCard({ job, onApply, onSave, isSaved, isApplied, show
 
       {/* Key tags */}
       <div className="mt-3 flex flex-wrap gap-1.5">
+        {job.category && job.category !== "CDL Driving" && (
+          <span className="inline-flex items-center gap-1 rounded-full border border-brand-orange/30 bg-brand-orange-light px-2.5 py-1 text-xs font-semibold text-brand-orange">
+            {job.category}
+          </span>
+        )}
         {job.routeType && (
           <span className="inline-flex items-center gap-1 rounded-full bg-brand-bg px-2.5 py-1 text-xs font-medium text-brand-text-secondary">
             <i className="ri-map-pin-2-line text-[10px]" />

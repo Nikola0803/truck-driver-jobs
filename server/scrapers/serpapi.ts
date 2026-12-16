@@ -37,10 +37,26 @@ const QUERIES = [
   "dedicated truck driver CDL",
   "owner operator trucking jobs",
   "CDL local delivery driver",
-  // Expanded categories
-  "ELD technician trucking jobs",
-  "diesel mechanic truck jobs",
-  "fleet dispatcher trucking",
+  // Dispatch
+  "freight dispatcher trucking jobs",
+  "load planner trucking company",
+  "logistics coordinator trucking",
+  // ELD & Telematics
+  "ELD technician trucking fleet",
+  "telematics specialist trucking",
+  // Safety & Compliance
+  "DOT compliance officer trucking",
+  "fleet safety manager jobs",
+  "CDL driver trainer jobs",
+  "transportation safety coordinator",
+  // Maintenance
+  "diesel mechanic truck fleet jobs",
+  "fleet technician heavy truck",
+  "preventive maintenance technician trucking",
+  // Operations
+  "terminal manager trucking jobs",
+  "fleet manager trucking company",
+  "transportation operations coordinator",
 ];
 
 function detectEquipment(text: string): string {

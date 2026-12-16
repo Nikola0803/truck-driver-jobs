@@ -20,6 +20,9 @@ export interface Job {
   badge?: "New" | "Urgently Hiring" | "Featured";
   postedAt: string;
   createdAt?: string | null;
+  // Category / CDL class (auto-detected on ingest)
+  category?: string;
+  cdlClass?: string;
   // Aggregation fields (optional — only set for scraped jobs)
   isAggregated?: boolean;
   sourceCarrier?: string;

@@ -32,6 +32,53 @@ import { seedBlogPosts } from "./seeds/blog-posts.js";
 // Auto-seed blog posts on every startup (INSERT OR IGNORE — never overwrites admin edits)
 try { seedBlogPosts(); } catch (e) { console.warn("Blog seed skipped:", e); }
 
+// ── DeepSeek AI helper (OpenAI-compatible, cheap) ──────────────────────
+async function callDeepSeek(
+  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
+  maxTokens = 1000,
+): Promise<string> {
+  const apiKey = process.env.DEEPSEEK_API_KEY;
+  if (!apiKey || apiKey === "sk-...") throw new Error("DEEPSEEK_API_KEY not set");
+  const res = await fetch("https://api.deepseek.com/chat/completions", {
+    method: "POST",
+    headers: { "Authorization": `Bearer ${apiKey}`, "content-type": "application/json" },
+    body: JSON.stringify({ model: "deepseek-chat", messages, max_tokens: maxTokens }),
+    signal: AbortSignal.timeout(60_000),
+  });
+  if (!res.ok) {
+    const err = await res.text().catch(() => "");
+    throw new Error(`DeepSeek error ${res.status}: ${err.slice(0, 200)}`);
+  }
+  const data = await res.json() as any;
+  return (data.choices?.[0]?.message?.content ?? "").trim();
+}
+
+// ── ntfy.sh push notifications ─────────────────────────────────────────
+async function notifyAdmin(
+  title: string,
+  body: string,
+  priority: "default" | "high" | "max" = "high",
+  tags = "truck,busts_in_silhouette",
+): Promise<void> {
+  const topic = process.env.NTFY_TOPIC;
+  if (!topic) return;
+  try {
+    await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+      method: "POST",
+      headers: {
+        "Title": title,
+        "Priority": priority,
+        "Tags": tags,
+        "Content-Type": "text/plain",
+      },
+      body,
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (e) {
+    console.warn("ntfy notification failed:", (e as Error).message);
+  }
+}
+
 const app = new Hono();
 
 // ── CORS ────────────────────────────────────────────────────────────────
@@ -206,27 +253,20 @@ app.post("/api/rpc/generate-content", async (c) => {
   const { campaign, count = 3 } = await c.req.json().catch(() => ({}));
   if (!campaign) return c.json({ message: "campaign required" }, 400);
 
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) return c.json({ message: "ANTHROPIC_API_KEY not set in .env" }, 500);
-
   const jobType = campaign.job_type ?? "CDL Class A";
   const benefits = (campaign.benefits ?? []).join(", ") || "competitive pay, great benefits";
   const cta = campaign.cta ?? "Comment INTERESTED or DM to apply";
   const locations = (campaign.locations ?? []).slice(0, 5).join(", ") || "nationwide";
 
-  const systemPrompt = `You are a copywriter for TruckDriverJobs.co. Write direct, credible Facebook posts that attract CDL drivers. No corporate fluff. Max 3 hashtags per post.`;
-  const userPrompt = `Generate ${count} Facebook posts recruiting ${jobType} drivers.\nLocations: ${locations}\nBenefits: ${benefits}\nCTA: ${cta}\n${campaign.description ? `Details: ${campaign.description}` : ""}\n\nWrite ${count} distinct variants. Separate them with ---POST---\nEach post: 150-300 words. Different angles: pay/lifestyle, urgency, pain-point, Q&A style, social proof.`;
-
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-    body: JSON.stringify({ model: "claude-opus-4-5", max_tokens: 4096, system: systemPrompt, messages: [{ role: "user", content: userPrompt }] }),
-  });
-
-  const json = await res.json() as any;
-  if (!res.ok) return c.json({ message: json.error?.message ?? "Anthropic error" }, 500);
-
-  const rawText = json.content?.[0]?.text ?? "";
+  let rawText: string;
+  try {
+    rawText = await callDeepSeek([
+      { role: "system", content: "You are a copywriter for TruckDriverJobs.co. Write direct, credible Facebook posts that attract CDL drivers. No corporate fluff. Max 3 hashtags per post." },
+      { role: "user", content: `Generate ${count} Facebook posts recruiting ${jobType} drivers.\nLocations: ${locations}\nBenefits: ${benefits}\nCTA: ${cta}\n${campaign.description ? `Details: ${campaign.description}` : ""}\n\nWrite ${count} distinct variants. Separate them with ---POST---\nEach post: 150-300 words. Different angles: pay/lifestyle, urgency, pain-point, Q&A style, social proof.` },
+    ], 4096);
+  } catch (e: any) {
+    return c.json({ message: e.message ?? "AI generation failed" }, 500);
+  }
   const posts = rawText.includes("---POST---")
     ? rawText.split("---POST---").map((s: string) => s.trim()).filter((s: string) => s.length > 50).slice(0, count)
     : [rawText.trim()];
@@ -650,6 +690,62 @@ app.get("/api/admin/analytics/sessions", (c) => {
   return c.json({ sessions });
 });
 
+/** GET /api/admin/analytics/gsc — Google Search Console keyword rankings via service account */
+app.get("/api/admin/analytics/gsc", async (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const keyJson = process.env.GSC_KEY_JSON;
+  const siteUrl = process.env.GSC_SITE_URL;
+
+  if (!keyJson || !siteUrl) {
+    return c.json({ configured: false, rows: [] });
+  }
+
+  try {
+    const sa = JSON.parse(keyJson);
+    const now = Math.floor(Date.now() / 1000);
+    const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url");
+    const claim = Buffer.from(JSON.stringify({
+      iss: sa.client_email,
+      scope: "https://www.googleapis.com/auth/webmasters.readonly",
+      aud: "https://oauth2.googleapis.com/token",
+      iat: now,
+      exp: now + 3600,
+    })).toString("base64url");
+    const { createSign } = await import("node:crypto");
+    const sign = createSign("RSA-SHA256");
+    sign.update(`${header}.${claim}`);
+    const sig = sign.sign(sa.private_key, "base64url");
+    const jwt = `${header}.${claim}.${sig}`;
+
+    const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: `grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=${jwt}`,
+      signal: AbortSignal.timeout(15_000),
+    });
+    const tokenData = await tokenRes.json() as any;
+    if (!tokenRes.ok) throw new Error(tokenData.error_description ?? "token exchange failed");
+
+    const days = parseInt(c.req.query("days") ?? "28", 10);
+    const endDate = new Date().toISOString().slice(0, 10);
+    const startDate = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+
+    const gscRes = await fetch(`https://searchconsole.googleapis.com/webmasters/v3/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`, {
+      method: "POST",
+      headers: { "Authorization": `Bearer ${tokenData.access_token}`, "content-type": "application/json" },
+      body: JSON.stringify({ startDate, endDate, dimensions: ["query"], rowLimit: 50, startRow: 0 }),
+      signal: AbortSignal.timeout(20_000),
+    });
+    const gscData = await gscRes.json() as any;
+    if (!gscRes.ok) throw new Error(gscData.error?.message ?? "GSC API error");
+
+    return c.json({ configured: true, rows: gscData.rows ?? [] });
+  } catch (e: any) {
+    return c.json({ configured: true, error: e.message, rows: [] }, 200);
+  }
+});
+
 /** POST /api/quick-apply — Quick Apply from job detail page, saves application + notifies admin */
 app.post("/api/quick-apply", async (c) => {
   const body = await c.req.json().catch(() => ({}));
@@ -668,6 +764,14 @@ app.post("/api/quick-apply", async (c) => {
   } catch (e) {
     console.error("[QuickApply] DB insert failed:", e);
   }
+
+  // Push notification for quick apply
+  notifyAdmin(
+    `🚛 Quick Apply: ${jobTitle ?? "CDL Driver"}`,
+    `${fullName} · 📞 ${phone}\n${jobCompany ?? ""} — ${jobTitle ?? ""}\nCDL: ${hasCdl ? "Yes" : "No"} · ${experience ?? ""}`,
+    "max",
+    "truck,white_check_mark",
+  ).catch(() => {});
 
   // Fire admin notification in background
   sendQuickApplyAlert({
@@ -734,6 +838,13 @@ app.post("/api/match", async (c) => {
       JSON.stringify(scored.map((m) => m.job.id))
     );
     leadId = result.lastInsertRowid as number;
+    // Push notification for new lead
+    notifyAdmin(
+      `🚛 New Lead: ${profile.fullName ?? "Driver"}`,
+      `CDL-${profile.cdlClass ?? "A"} · ${profile.experience ?? "unknown exp"} · ${profile.phone ?? "no phone"}\n${scored.length} job matches`,
+      "high",
+      "truck,busts_in_silhouette",
+    ).catch(() => {});
   } catch (e) {
     console.error("Failed to save lead:", e);
   }
@@ -768,6 +879,14 @@ app.patch("/api/leads/:id/apply", async (c) => {
     ).filter(Boolean);
 
     const states = (() => { try { return JSON.parse(lead.states ?? "[]"); } catch { return []; } })();
+
+    // Push notification: lead applied
+    notifyAdmin(
+      `✅ Lead Applied: ${lead.full_name ?? "Driver"}`,
+      `Applied to ${appliedJobs.length} job(s)\n📞 ${lead.phone ?? "no phone"} · ${lead.email ?? "no email"}\nCDL-${lead.cdl_class ?? "A"} · ${lead.experience ?? ""}`,
+      "max",
+      "truck,white_check_mark",
+    ).catch(() => {});
 
     // Admin alert
     sendAdminLeadAlert({
@@ -1594,10 +1713,8 @@ function templateReason(job: any, profile: any): string {
 }
 
 async function generateMatchReasons(matches: any[], profile: any): Promise<string[]> {
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  // Always generate template reasons — AI upgrades them when key is present
   const templates = matches.map((m: any) => templateReason(m.job, profile));
-  if (!apiKey || apiKey === "sk-ant-...") return templates;
+  if (!process.env.DEEPSEEK_API_KEY) return templates;
 
   const profileStr = [
     `CDL Class ${profile.cdlClass ?? "A"}`,
@@ -1613,24 +1730,15 @@ async function generateMatchReasons(matches: any[], profile: any): Promise<strin
     `${i + 1}. ${m.job.title ?? m.job.title} at ${m.job.company} — ${m.job.location}${m.job.equipment ? `, ${m.job.equipment}` : ""}${m.job.route_type ? `, ${m.job.route_type}` : ""}${m.job.pay_rate ? `, ${m.job.pay_rate}` : ""}`
   ).join("\n");
 
-  const prompt = `Driver profile: ${profileStr}\n\nJobs to explain:\n${jobList}\n\nWrite one short sentence (max 12 words) per job explaining why it matches this driver. Be specific to their profile. Output only the numbered sentences, nothing else.`;
-
   try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01", "content-type": "application/json" },
-      body: JSON.stringify({
-        model: "claude-haiku-4-5-20251001",
-        max_tokens: 600,
-        messages: [{ role: "user", content: prompt }],
-      }),
-    });
-    const json = (await res.json()) as any;
-    const text: string = json.content?.[0]?.text ?? "";
-    return text
+    const text = await callDeepSeek([
+      { role: "user", content: `Driver profile: ${profileStr}\n\nJobs to explain:\n${jobList}\n\nWrite one short sentence (max 12 words) per job explaining why it matches this driver. Be specific to their profile. Output only the numbered sentences, nothing else.` },
+    ], 600);
+    const lines = text
       .split("\n")
       .filter((l: string) => /^\d+\./.test(l.trim()))
       .map((l: string) => l.replace(/^\d+\.\s*/, "").trim());
+    return lines.length >= matches.length ? lines : templates;
   } catch {
     return templates;
   }
@@ -2269,11 +2377,9 @@ app.post("/api/admin/blog/generate", async (c) => {
   const denied = requireAdmin(c);
   if (denied) return denied;
 
-  const apiKey = process.env.ANTHROPIC_API_KEY;
-  if (!apiKey) return c.json({ message: "ANTHROPIC_API_KEY not set in .env" }, 500);
-
   const { topic, category = "Career Tips" } = await c.req.json().catch(() => ({}));
   if (!topic) return c.json({ message: "topic is required" }, 400);
+  if (!process.env.DEEPSEEK_API_KEY) return c.json({ message: "DEEPSEEK_API_KEY not set in .env" }, 500);
 
   const prompt = `You are an SEO content expert writing for TruckDriverJobs.co, a CDL job board.
 
@@ -2301,28 +2407,7 @@ SEO content rules:
 - Markdown formatting: **bold** for emphasis, bullet lists where appropriate`;
 
   try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "x-api-key": apiKey,
-        "anthropic-version": "2023-06-01",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({
-        model: "claude-haiku-4-5",
-        max_tokens: 4096,
-        messages: [{ role: "user", content: prompt }],
-      }),
-      signal: AbortSignal.timeout(60_000),
-    });
-
-    if (!res.ok) {
-      const err = await res.text();
-      return c.json({ message: `Anthropic API error: ${res.status} — ${err.slice(0, 300)}` }, 500);
-    }
-
-    const data = await res.json() as any;
-    const raw = data.content?.[0]?.text ?? "";
+    const raw = await callDeepSeek([{ role: "user", content: prompt }], 4096);
 
     // Strip code fences if model wrapped in them
     const cleaned = raw.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();

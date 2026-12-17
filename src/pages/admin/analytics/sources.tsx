@@ -15,20 +15,40 @@ interface SourceData {
   rows: SourceRow[];
 }
 
-type Dim = "referrer_domain" | "utm_source" | "utm_medium" | "utm_campaign";
+type Dim = "channel" | "referrer_domain" | "utm_source" | "utm_medium" | "utm_campaign";
 
 const DIMS: { key: Dim; label: string }[] = [
+  { key: "channel", label: "Channel" },
   { key: "referrer_domain", label: "Referrer Domain" },
   { key: "utm_source", label: "UTM Source" },
   { key: "utm_medium", label: "UTM Medium" },
   { key: "utm_campaign", label: "UTM Campaign" },
 ];
 
+const CHANNEL_COLORS: Record<string, string> = {
+  "Organic Search": "text-green-600 bg-green-50",
+  "Direct": "text-blue-600 bg-blue-50",
+  "Social": "text-pink-600 bg-pink-50",
+  "Email": "text-purple-600 bg-purple-50",
+  "Paid Search": "text-yellow-700 bg-yellow-50",
+  "Referral": "text-orange-600 bg-orange-50",
+};
+
+function classifyChannel(domain: string): string {
+  if (!domain) return "Direct";
+  const d = domain.toLowerCase();
+  if (/google|bing|yahoo|duckduckgo|baidu|yandex|ecosia/.test(d)) return "Organic Search";
+  if (/googleads|doubleclick|adwords/.test(d)) return "Paid Search";
+  if (/facebook|instagram|twitter|x\.com|linkedin|tiktok|pinterest|reddit|youtube|snap/.test(d)) return "Social";
+  if (/mail|email|newsletter|substack|mailchimp|sendgrid/.test(d)) return "Email";
+  return "Referral";
+}
+
 export default function AnalyticsSources() {
   const [searchParams] = useSearchParams();
   const days = parseInt(searchParams.get("days") ?? "30", 10);
-  const [dim, setDim] = useState<Dim>("referrer_domain");
-  const [data, setData] = useState<SourceData | null>(null);
+  const [dim, setDim] = useState<Dim>("channel");
+  const [refData, setRefData] = useState<SourceData | null>(null);
   const [loading, setLoading] = useState(true);
 
   const token = typeof window !== "undefined" ? localStorage.getItem("tdj_token") : null;
@@ -36,14 +56,35 @@ export default function AnalyticsSources() {
 
   useEffect(() => {
     setLoading(true);
-    fetch(`/api/admin/analytics/sources?days=${days}&dim=${dim}`, { headers: authHeaders })
+    // Always fetch referrer_domain — we derive channel from it client-side
+    const fetchDim = dim === "channel" ? "referrer_domain" : dim;
+    fetch(`/api/admin/analytics/sources?days=${days}&dim=${fetchDim}`, { headers: authHeaders })
       .then((r) => r.ok ? r.json() : null)
-      .then((d) => { if (d) setData(d); })
+      .then((d) => { if (d) setRefData(d); })
       .catch(console.error)
       .finally(() => setLoading(false));
   }, [days, dim]);
 
-  const rows = data?.rows ?? [];
+  // Build channel-grouped rows from referrer_domain data
+  const rows: SourceRow[] = (() => {
+    const raw = refData?.rows ?? [];
+    if (dim !== "channel") return raw;
+    const map = new Map<string, SourceRow>();
+    for (const r of raw) {
+      const ch = classifyChannel(r.key);
+      const existing = map.get(ch);
+      if (existing) {
+        existing.visitors += r.visitors;
+        existing.visits += r.visits;
+        existing.job_views += r.job_views;
+        existing.job_viewers += r.job_viewers;
+      } else {
+        map.set(ch, { key: ch, ...r });
+      }
+    }
+    return [...map.values()].sort((a, b) => b.visitors - a.visitors);
+  })();
+
   const max = rows[0]?.visitors ?? 1;
 
   return (
@@ -103,7 +144,13 @@ export default function AnalyticsSources() {
               <tbody className="divide-y divide-brand-border">
                 {rows.map((r) => (
                   <tr key={r.key} className="hover:bg-brand-bg transition-colors">
-                    <td className="px-4 py-2.5 font-medium text-brand-text max-w-[200px] truncate">{r.key || "(none)"}</td>
+                    <td className="px-4 py-2.5 font-medium text-brand-text max-w-[200px] truncate">
+                      {dim === "channel" ? (
+                        <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${CHANNEL_COLORS[r.key] ?? "text-brand-text bg-brand-bg"}`}>
+                          {r.key || "Direct"}
+                        </span>
+                      ) : (r.key || "(none)")}
+                    </td>
                     <td className="px-4 py-2.5 text-right text-brand-text">{r.visitors.toLocaleString()}</td>
                     <td className="px-4 py-2.5 text-right text-brand-text-muted">{r.visits.toLocaleString()}</td>
                     <td className="px-4 py-2.5 text-right text-brand-text-muted">{r.job_views.toLocaleString()}</td>

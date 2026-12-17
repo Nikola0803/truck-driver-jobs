@@ -102,6 +102,20 @@ export default function JobsList() {
     fetchUserData();
   }, [user]);
 
+  // Track internal search queries (debounced, only non-empty queries)
+  useEffect(() => {
+    if (!filters.q || filters.q.length < 2) return;
+    const t = setTimeout(() => {
+      const sid = (() => { try { return sessionStorage.getItem("tdj_sid") ?? undefined; } catch { return undefined; } })();
+      fetch("/api/track", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ event_type: "search", session_id: sid, path: "/jobs", metadata: { query: filters.q, type: jobType } }),
+      }).catch(() => {});
+    }, 800);
+    return () => clearTimeout(t);
+  }, [filters.q, jobType]);
+
   const activeFilterCount = [
     filters.q,
     filters.category,

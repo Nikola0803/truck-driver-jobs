@@ -6,7 +6,7 @@
  * Params: query, per_page, page, country
  */
 import type { ScrapedJob } from "./types.js";
-import { isRelevantTruckingJobTitle } from "./types.js";
+import { isTruckingTitle } from "./relevance.js";
 
 const BASE = "https://api.jobdatalake.com/v1/jobs";
 
@@ -155,7 +155,7 @@ export async function fetchJobDataLakeJobs(apiKey: string): Promise<ScrapedJob[]
         const dedupKey = `${title}||${company}`.toLowerCase();
 
         if (!title || seen.has(dedupKey)) continue;
-        if (!isRelevantTruckingJobTitle(title)) continue;
+        if (!isTruckingTitle(title)) continue;
         seen.add(dedupKey);
 
         const city = job.city ?? "";

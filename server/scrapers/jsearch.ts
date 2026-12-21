@@ -1,5 +1,5 @@
 import type { ScrapedJob } from "./types.js";
-import { isRelevantTruckingJobTitle } from "./types.js";
+import { isTruckingTitle } from "./relevance.js";
 
 const BASE = "https://jsearch.p.rapidapi.com/search-v2";
 
@@ -159,7 +159,7 @@ export async function fetchJSearchJobs(rapidApiKey: string): Promise<ScrapedJob[
         if (byKey.has(dupKey)) continue;
         byKey.set(dupKey, true);
 
-        if (!isRelevantTruckingJobTitle(job.job_title ?? "")) continue;
+        if (!isTruckingTitle(job.job_title ?? "")) continue;
 
         const text = `${job.job_title} ${job.job_description ?? ""}`;
 

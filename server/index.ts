@@ -15,12 +15,14 @@ import { fetchAdzunaJobs } from "./scrapers/adzuna.js";
 import { fetchJobicyJobs } from "./scrapers/jobicy.js";
 import { fetchUSAJobsJobs } from "./scrapers/usajobs.js";
 import { registerScheduledTask } from "./scheduler.js";
-import { resolveSlug } from "../src/lib/seoSlugs.js";
+import { resolveSlug, STATE_SLUGS, EQUIPMENT_SLUGS, ROUTE_SLUGS } from "../src/lib/seoSlugs.js";
 import { fetchCareerjetJobs } from "./scrapers/careerjet.js";
 import { fetchJSearchJobs } from "./scrapers/jsearch.js";
 import { fetchIndeedJobs } from "./scrapers/indeed-rss.js";
 import { fetchJobDataLakeJobs } from "./scrapers/jobdatalake.js";
 import { fetchSerpApiJobs } from "./scrapers/serpapi.js";
+import { registerAiSearch } from "./seo/aiSearch.js";
+import { buildJobPostingJsonLd, jsonLdScript, stateCode, stateName as stateFullName, stateSlug } from "./seo/jobPosting.js";
 import type { ScrapedJob } from "./scrapers/types.js";
 import {
   sendAdminLeadAlert,
@@ -81,6 +83,9 @@ async function notifyAdmin(
 }
 
 const app = new Hono();
+
+// /llms.txt, /llms-full.txt and IndexNow for AI search and Bing (server/seo/aiSearch.ts)
+registerAiSearch(app, db);
 
 // ── CORS ────────────────────────────────────────────────────────────────
 app.use("*", cors({ origin: "*", allowMethods: ["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"] }));
@@ -2521,7 +2526,7 @@ function injectSeoIntoHtml(html: string, patches: {
   const title = esc(patches.title);
   const canonical = patches.canonical;
   const ldScript = patches.jsonLd
-    .map((ld) => `<script type="application/ld+json">${JSON.stringify(ld)}</script>`)
+    .map((ld) => jsonLdScript(ld))
     .join("\n");
   const imageTags = patches.ogImage
     ? `<meta property="og:image" content="${esc(patches.ogImage)}" />\n<meta name="twitter:image" content="${esc(patches.ogImage)}" />\n`
@@ -2573,7 +2578,7 @@ if (existsSync(STATIC_DIR)) {
 
     // Fetch job — including pay and location fields for rich JSON-LD
     const job = isNaN(id) ? null : db.prepare(
-      "SELECT id, title, company, location, city, state, route_type, equipment, home_time, description, pay_rate, pay_period, created_at, updated_at, status FROM jobs WHERE id = ?"
+      "SELECT id, title, company, location, city, state, route_type, equipment, home_time, description, pay_rate, pay_period, created_at, updated_at, status, is_aggregated, external_apply_url FROM jobs WHERE id = ?"
     ).get(id) as any;
 
     const DOMAIN = "https://truckdriverjobs.co";
@@ -2621,52 +2626,34 @@ if (existsSync(STATIC_DIR)) {
         ).all(job.equipment, job.state, job.id) as any[])
       : [];
 
-    // Parse city/state — prefer explicit columns, fall back to splitting location string
-    const cityName: string = job.city ?? (job.location?.split(",")[0]?.trim() ?? job.location ?? "");
-    const stateName: string = job.state ?? (job.location?.split(",")[1]?.trim() ?? "US");
-
-    const jsonLdJob: Record<string, unknown> = {
-      "@context": "https://schema.org",
-      "@type": "JobPosting",
-      "title": job.title,
-      "identifier": { "@type": "PropertyValue", "name": job.company, "value": String(job.id) },
-      "datePosted": datePosted,
-      "validThrough": validThrough,
-      "description": plainDesc,
-      "employmentType": "FULL_TIME",
-      "hiringOrganization": { "@type": "Organization", "name": job.company },
-      "jobLocation": {
-        "@type": "Place",
-        "address": {
-          "@type": "PostalAddress",
-          "addressLocality": cityName,
-          "addressRegion": stateName,
-          "addressCountry": "US",
-        },
-      },
-      "url": canonical,
-      "directApply": true,
-    };
-
+    const jsonLdJob = buildJobPostingJsonLd(job, { canonical, description: plainDesc, datePosted, validThrough });
     if (isExpired) jsonLdJob["jobImmediateStart"] = false;
 
-    // Add baseSalary if pay rate is available
-    if (job.pay_rate) {
-      const unitText = (() => {
-        const p = (job.pay_period ?? "").toLowerCase();
-        if (p.includes("mile")) return "MILE";
-        if (p.includes("hour")) return "HOUR";
-        if (p.includes("year") || p.includes("annual")) return "YEAR";
-        return "WEEK";
-      })();
-      jsonLdJob["baseSalary"] = {
-        "@type": "MonetaryAmount",
-        "currency": "USD",
-        "value": { "@type": "QuantitativeValue", "value": job.pay_rate, "unitText": unitText },
-      };
-    }
+    // Links to the matching /cdl-jobs/ pages, so job pages are not dead ends for crawlers
+    const jobStateCode = stateCode(job);
+    const jobStateSlug = stateSlug(jobStateCode);
+    const related: { href: string; label: string }[] = [];
+    if (jobStateSlug && STATE_SLUGS[jobStateSlug]) related.push({ href: `${DOMAIN}/cdl-jobs/${jobStateSlug}`, label: `CDL jobs in ${stateFullName(jobStateCode)}` });
+    const routeSlug = Object.keys(ROUTE_SLUGS).find((k) => ROUTE_SLUGS[k].dbValue === job.route_type);
+    if (routeSlug) related.push({ href: `${DOMAIN}/cdl-jobs/${routeSlug}`, label: `${job.route_type} truck driving jobs` });
+    const equipValue = job.equipment === "Refrigerated" ? "Reefer" : job.equipment;
+    const equipSlug = Object.keys(EQUIPMENT_SLUGS).find((k) => EQUIPMENT_SLUGS[k].dbValue === equipValue);
+    if (equipSlug) related.push({ href: `${DOMAIN}/cdl-jobs/${equipSlug}`, label: `${EQUIPMENT_SLUGS[equipSlug].label} truck driver jobs` });
+    related.push({ href: `${DOMAIN}/jobs`, label: "All CDL truck driving jobs" });
 
-    const jsonLd: Record<string, unknown>[] = [jsonLdJob];
+    const statePage = related[0] && related[0].href.includes(`/cdl-jobs/${jobStateSlug}`) ? related[0] : null;
+    const breadcrumb: Record<string, unknown> = {
+      "@context": "https://schema.org",
+      "@type": "BreadcrumbList",
+      "itemListElement": [
+        { "@type": "ListItem", "position": 1, "name": "Home", "item": `${DOMAIN}/` },
+        { "@type": "ListItem", "position": 2, "name": "CDL Jobs", "item": `${DOMAIN}/jobs` },
+        ...(statePage ? [{ "@type": "ListItem", "position": 3, "name": statePage.label, "item": statePage.href }] : []),
+        { "@type": "ListItem", "position": statePage ? 4 : 3, "name": titleText, "item": canonical },
+      ],
+    };
+
+    const jsonLd: Record<string, unknown>[] = [jsonLdJob, breadcrumb];
 
     // ── Crawlable body block for Googlebot ──────────────────────────────────
     // Googlebot reads this before executing JS. Fixes "Crawled - currently not
@@ -2713,6 +2700,7 @@ if (existsSync(STATIC_DIR)) {
         </section>
         <p><strong>Apply:</strong> <a href="${canonical}">Apply now at TruckDriverJobs.co</a></p>
         <p>Posted: ${datePosted} · Expires: ${validThrough}</p>
+        <nav><h2>More jobs like this</h2><ul>${related.map((r) => `<li><a href="${r.href}">${escHtml(r.label)}</a></li>`).join("")}</ul></nav>
       </article>`;
 
     // A filled posting stays reachable for visitors and keeps passing link
@@ -2956,13 +2944,18 @@ if (existsSync(STATIC_DIR)) {
     const DOMAIN = "https://truckdriverjobs.co";
     const activeRow = db.prepare("SELECT COUNT(*) as c FROM jobs WHERE status='active'").get() as any;
     const activeCount = activeRow?.c ?? 0;
+    // Paginated crawlable list: /jobs?page=N, 50 per page, so every active job is linked from a crawlable page
+    const PER_PAGE = 50;
+    const totalPages = Math.max(1, Math.ceil(activeCount / PER_PAGE));
+    const page = Math.min(totalPages, Math.max(1, parseInt(c.req.query("page") ?? "1", 10) || 1));
+    const pageUrl = (n: number) => (n <= 1 ? `${DOMAIN}/jobs` : `${DOMAIN}/jobs?page=${n}`);
     const recentJobs = db.prepare(
-      "SELECT id, title, company, location, pay_rate, equipment, route_type FROM jobs WHERE status='active' ORDER BY created_at DESC LIMIT 10"
-    ).all() as any[];
+      "SELECT id, title, company, location, pay_rate, equipment, route_type FROM jobs WHERE status='active' ORDER BY created_at DESC LIMIT ? OFFSET ?"
+    ).all(PER_PAGE, (page - 1) * PER_PAGE) as any[];
     const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
     const jobItems = recentJobs.map((j: any, i: number) => ({
       "@type": "ListItem",
-      "position": i + 1,
+      "position": (page - 1) * PER_PAGE + i + 1,
       "url": `${DOMAIN}/jobs/${toJobSlug(j.id, j.title ?? "", j.company ?? "")}`,
       "name": `${j.title} at ${j.company} — ${j.location}`,
     }));
@@ -2980,7 +2973,7 @@ if (existsSync(STATIC_DIR)) {
         "@type": "ItemList",
         "name": "CDL Truck Driving Jobs",
         "description": `Browse ${activeCount} verified CDL truck driving jobs across all 48 states.`,
-        "url": `${DOMAIN}/jobs`,
+        "url": pageUrl(page),
         "numberOfItems": activeCount,
         "itemListElement": jobItems,
       },
@@ -2993,12 +2986,13 @@ if (existsSync(STATIC_DIR)) {
       <article>
         <h1>CDL Truck Driving Jobs — ${activeCount} Open Positions</h1>
         <p>Browse ${activeCount} verified CDL Class A truck driving jobs across all 48 states. Dry Van, Flatbed, Reefer, Tanker, OTR, Regional, Local and Dedicated routes available. Apply in 30 seconds — no resume needed.</p>
-        ${recentJobs.length ? `<h2>Recent Openings</h2><ul>${jobListHtml}</ul>` : ""}
+        ${recentJobs.length ? `<h2>${page > 1 ? `Openings, page ${page} of ${totalPages}` : "Recent Openings"}</h2><ul>${jobListHtml}</ul>` : ""}
+        ${totalPages > 1 ? `<nav aria-label="Job pages">${page > 1 ? `<a rel="prev" href="${pageUrl(page - 1)}">Previous page</a> ` : ""}${page < totalPages ? `<a rel="next" href="${pageUrl(page + 1)}">Next page</a>` : ""}</nav>` : ""}
       </article>`;
     return c.html(injectSeoIntoHtml(html, {
-      title: `${activeCount > 0 ? activeCount + " " : ""}CDL Truck Driving Jobs | TruckDriverJobs.co`,
+      title: `${activeCount > 0 ? activeCount + " " : ""}CDL Truck Driving Jobs${page > 1 ? ` (Page ${page})` : ""} | TruckDriverJobs.co`,
       description: `Browse ${activeCount} verified CDL Class A truck driving jobs. OTR, Regional, Local routes. Dry Van, Flatbed, Reefer, Tanker. No resume needed — apply in 30 seconds.`,
-      canonical: `${DOMAIN}/jobs`,
+      canonical: pageUrl(page),
       jsonLd,
       bodyContent,
     }));

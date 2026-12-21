@@ -1,4 +1,5 @@
 import type { ScrapedJob } from "./types.js";
+import { keepTruckingJobs } from "./relevance.js";
 
 const BASE = "https://data.usajobs.gov/api/search";
 
@@ -149,5 +150,5 @@ export async function fetchUSAJobsJobs(apiKey: string, userAgent: string): Promi
   }
 
   console.log(`[USAJOBS] Fetched ${results.length} unique federal driving jobs`);
-  return results;
+  return keepTruckingJobs(results, "USAJOBS");
 }

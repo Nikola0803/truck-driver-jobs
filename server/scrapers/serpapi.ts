@@ -4,6 +4,7 @@
  * API: GET https://serpapi.com/search.json?engine=google_jobs&q=...&api_key=...
  */
 import type { ScrapedJob } from "./types.js";
+import { isTruckingTitle } from "./relevance.js";
 
 const BASE = "https://serpapi.com/search.json";
 
@@ -37,10 +38,26 @@ const QUERIES = [
   "dedicated truck driver CDL",
   "owner operator trucking jobs",
   "CDL local delivery driver",
-  // Expanded categories
-  "ELD technician trucking jobs",
-  "diesel mechanic truck jobs",
-  "fleet dispatcher trucking",
+  // Dispatch
+  "freight dispatcher trucking jobs",
+  "load planner trucking company",
+  "logistics coordinator trucking",
+  // ELD & Telematics
+  "ELD technician trucking fleet",
+  "telematics specialist trucking",
+  // Safety & Compliance
+  "DOT compliance officer trucking",
+  "fleet safety manager jobs",
+  "CDL driver trainer jobs",
+  "transportation safety coordinator",
+  // Maintenance
+  "diesel mechanic truck fleet jobs",
+  "fleet technician heavy truck",
+  "preventive maintenance technician trucking",
+  // Operations
+  "terminal manager trucking jobs",
+  "fleet manager trucking company",
+  "transportation operations coordinator",
 ];
 
 function detectEquipment(text: string): string {
@@ -113,6 +130,7 @@ export async function fetchSerpApiJobs(apiKey: string): Promise<ScrapedJob[]> {
         const dedupKey = `${title}||${company}`.toLowerCase();
 
         if (!title || seen.has(dedupKey)) continue;
+        if (!isTruckingTitle(title)) continue;
         seen.add(dedupKey);
 
         // Flatten highlights into description supplement

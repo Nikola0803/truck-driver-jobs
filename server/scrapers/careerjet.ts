@@ -1,4 +1,5 @@
 import type { ScrapedJob } from "./types.js";
+import { keepTruckingJobs } from "./relevance.js";
 
 const BASE = "http://public.api.careerjet.net/search";
 
@@ -137,5 +138,5 @@ export async function fetchCareerjetJobs(affId: string): Promise<ScrapedJob[]> {
   }
 
   console.log(`[Careerjet] Fetched ${results.length} unique CDL jobs`);
-  return results;
+  return keepTruckingJobs(results, "Careerjet");
 }

@@ -6,6 +6,7 @@
  * Params: query, per_page, page, country
  */
 import type { ScrapedJob } from "./types.js";
+import { isTruckingTitle } from "./relevance.js";
 
 const BASE = "https://api.jobdatalake.com/v1/jobs";
 
@@ -44,12 +45,27 @@ const QUERIES = [
   "Class C CDL driver",
   "local CDL-A driver",
   "CDL-A regional driver",
-  // Expanded categories
-  "ELD technician trucking",
-  "diesel mechanic truck",
-  "fleet dispatcher trucking",
-  "freight dispatcher CDL",
-  "DOT compliance specialist",
+  // Dispatch
+  "freight dispatcher trucking",
+  "load planner trucking company",
+  "logistics coordinator trucking",
+  // ELD & Telematics
+  "ELD technician trucking fleet",
+  "telematics specialist trucking",
+  "Omnitracs technician fleet",
+  // Safety & Compliance
+  "DOT compliance officer trucking",
+  "fleet safety manager",
+  "CDL driver trainer",
+  "transportation safety coordinator",
+  // Maintenance
+  "diesel mechanic truck fleet",
+  "fleet technician heavy truck",
+  "preventive maintenance technician trucking",
+  // Operations
+  "terminal manager trucking",
+  "fleet manager trucking company",
+  "transportation operations coordinator",
 ];
 
 function detectEquipment(text: string): string {
@@ -139,6 +155,7 @@ export async function fetchJobDataLakeJobs(apiKey: string): Promise<ScrapedJob[]
         const dedupKey = `${title}||${company}`.toLowerCase();
 
         if (!title || seen.has(dedupKey)) continue;
+        if (!isTruckingTitle(title)) continue;
         seen.add(dedupKey);
 
         const city = job.city ?? "";

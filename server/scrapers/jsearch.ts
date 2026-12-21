@@ -1,4 +1,5 @@
 import type { ScrapedJob } from "./types.js";
+import { isTruckingTitle } from "./relevance.js";
 
 const BASE = "https://jsearch.p.rapidapi.com/search-v2";
 
@@ -30,10 +31,28 @@ const CDL_QUERIES = [
   "CDL-B truck driver",
   "Class B CDL driver",
   "CDL-B delivery driver",
-  "ELD technician trucking",
-  "diesel mechanic truck fleet",
+  // Dispatch
+  "freight dispatcher trucking",
   "fleet dispatcher trucking",
-  "freight dispatcher CDL",
+  "load planner trucking company",
+  "logistics coordinator trucking",
+  // ELD & Telematics
+  "ELD technician trucking fleet",
+  "telematics specialist trucking",
+  "Omnitracs technician fleet",
+  // Safety & Compliance
+  "DOT compliance officer trucking",
+  "fleet safety manager",
+  "CDL driver trainer",
+  "transportation safety coordinator",
+  // Maintenance
+  "diesel mechanic truck fleet",
+  "fleet technician heavy truck",
+  "preventive maintenance technician trucking",
+  // Operations
+  "terminal manager trucking",
+  "fleet manager trucking company",
+  "transportation operations coordinator",
 ];
 
 function detectEquipment(text: string): string {
@@ -140,15 +159,7 @@ export async function fetchJSearchJobs(rapidApiKey: string): Promise<ScrapedJob[
         if (byKey.has(dupKey)) continue;
         byKey.set(dupKey, true);
 
-        // Queries already target CDL jobs — just skip non-driving roles
-        const titleLower = (job.job_title ?? "").toLowerCase();
-        const isNonDriving =
-          titleLower.includes("software") ||
-          titleLower.includes("engineer") ||
-          titleLower.includes("accountant") ||
-          titleLower.includes("recruiter") ||
-          titleLower.includes("manager") && !titleLower.includes("driver");
-        if (isNonDriving) continue;
+        if (!isTruckingTitle(job.job_title ?? "")) continue;
 
         const text = `${job.job_title} ${job.job_description ?? ""}`;
 

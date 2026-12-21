@@ -20,6 +20,11 @@ import CampaignDetail from "../pages/admin/campaigns/detail/page";
 import GroupsList from "../pages/admin/groups/page";
 import QueuePage from "../pages/admin/queue/page";
 import AnalyticsPage from "../pages/admin/analytics/page";
+import AnalyticsLive from "../pages/admin/analytics/live";
+import AnalyticsSources from "../pages/admin/analytics/sources";
+import AnalyticsFunnel from "../pages/admin/analytics/funnel";
+import AnalyticsSessions from "../pages/admin/analytics/sessions";
+import AnalyticsRankings from "../pages/admin/analytics/rankings";
 import BlogManager from "../pages/admin/blog/page";
 import SeoPages from "../pages/admin/seo/page";
 import AdminJobs from "../pages/admin/jobs/page";
@@ -29,6 +34,8 @@ import MatchPage from "../pages/match/page";
 import AdminLeads from "../pages/admin/leads/page";
 import AdminUsers from "../pages/admin/users/page";
 import CdlJobsPage from "../pages/cdl-jobs/page";
+import DirectoryManager from "../pages/admin/directory/page";
+import Directory from "../pages/directory/page";
 
 const routes: RouteObject[] = [
   {
@@ -78,8 +85,14 @@ const routes: RouteObject[] = [
       { path: "groups", element: <GroupsList /> },
       { path: "queue", element: <QueuePage /> },
       { path: "analytics", element: <AnalyticsPage /> },
+      { path: "analytics/live", element: <AnalyticsLive /> },
+      { path: "analytics/sources", element: <AnalyticsSources /> },
+      { path: "analytics/funnel", element: <AnalyticsFunnel /> },
+      { path: "analytics/sessions", element: <AnalyticsSessions /> },
+      { path: "analytics/rankings", element: <AnalyticsRankings /> },
       { path: "jobs", element: <AdminJobs /> },
       { path: "blog", element: <BlogManager /> },
+      { path: "directory", element: <DirectoryManager /> },
       { path: "seo", element: <SeoPages /> },
       { path: "scraper", element: <ScraperPage /> },
       { path: "leads", element: <AdminLeads /> },
@@ -109,6 +122,10 @@ const routes: RouteObject[] = [
   {
     path: "/cdl-jobs/:slug",
     element: <CdlJobsPage />,
+  },
+  {
+    path: "/directory",
+    element: <Directory />,
   },
   {
     path: "*",

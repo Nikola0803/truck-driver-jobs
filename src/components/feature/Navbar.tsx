@@ -79,6 +79,12 @@ export default function Navbar() {
               For Fleets
             </Link>
             <Link
+              to="/directory"
+              className="text-sm font-semibold text-brand-text-secondary transition-colors hover:text-brand-text whitespace-nowrap"
+            >
+              Directory
+            </Link>
+            <Link
               to="/for-fleets"
               className="rounded-lg border border-brand-orange px-4 py-2 text-sm font-semibold text-brand-orange transition-colors hover:bg-brand-orange hover:text-white whitespace-nowrap"
             >
@@ -197,6 +203,13 @@ export default function Navbar() {
               onClick={() => setMobileOpen(false)}
             >
               For Fleets
+            </Link>
+            <Link
+              to="/directory"
+              className="text-sm font-semibold text-brand-text-secondary"
+              onClick={() => setMobileOpen(false)}
+            >
+              Directory
             </Link>
             <Link
               to="/for-fleets"

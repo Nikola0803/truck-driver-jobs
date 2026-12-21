@@ -238,6 +238,24 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_job_alerts_email ON job_alerts (email);
+
+  CREATE TABLE IF NOT EXISTS service_providers (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL,
+    category     TEXT NOT NULL,
+    description  TEXT,
+    website_url  TEXT,
+    logo_url     TEXT,
+    city         TEXT,
+    state        TEXT,
+    featured     INTEGER DEFAULT 0,
+    status       TEXT DEFAULT 'active',
+    created_at   TEXT DEFAULT (datetime('now')),
+    updated_at   TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_service_providers_category ON service_providers (category);
+  CREATE INDEX IF NOT EXISTS idx_service_providers_status   ON service_providers (status);
 `);
 
 // ── Migrations: add columns that may not exist yet ──────────────────────
@@ -286,6 +304,7 @@ const BOOL_COLS: Record<string, string[]> = {
   jobs: ["featured"],
   profiles: ["has_cdl", "is_admin"],
   content_templates: ["used"],
+  service_providers: ["featured"],
 };
 
 export function parseRow(table: string, row: Record<string, any>): Record<string, any> {

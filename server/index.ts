@@ -103,7 +103,8 @@ function requireAuth(c: any) {
 function requireAdmin(c: any) {
   const user = (c as any).user;
   if (!user) return c.json({ message: "Unauthorized" }, 401);
-  if (!user.is_admin) return c.json({ message: "Forbidden" }, 403);
+  const row = db.prepare("SELECT is_admin FROM profiles WHERE id = ?").get(user.sub) as any;
+  if (!row?.is_admin) return c.json({ message: "Forbidden" }, 403);
   return null;
 }
 
@@ -320,7 +321,10 @@ function checkColumn(table: string, col: string): string {
 }
 
 function isAdmin(c: any): boolean {
-  return !!(c as any).user?.is_admin;
+  const user = (c as any).user;
+  if (!user) return false;
+  const row = db.prepare("SELECT is_admin FROM profiles WHERE id = ?").get(user.sub) as any;
+  return !!row?.is_admin;
 }
 
 // Parse PostgREST-style select: "*, campaigns(name), recruitment_groups(name, url)"

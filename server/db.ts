@@ -265,6 +265,7 @@ const migrations = [
   `ALTER TABLE jobs ADD COLUMN is_aggregated INTEGER DEFAULT 0`,
   `ALTER TABLE jobs ADD COLUMN external_apply_url TEXT`,
   `ALTER TABLE jobs ADD COLUMN scraped_at TEXT`,
+  `ALTER TABLE jobs ADD COLUMN dedupe_key TEXT`,
   `ALTER TABLE applications ADD COLUMN applicant_name TEXT`,
   `ALTER TABLE applications ADD COLUMN applicant_email TEXT`,
   `ALTER TABLE applications ADD COLUMN applicant_phone TEXT`,
@@ -287,8 +288,18 @@ const migrations = [
 ];
 
 for (const sql of migrations) {
-  try { db.exec(sql); } catch { /* column already exists */ }
+  try {
+    db.exec(sql);
+  } catch (e: any) {
+    // "duplicate column" means the migration already ran; anything else is a real problem
+    if (!/duplicate column/i.test(String(e?.message))) console.error(`[db] Migration failed: ${sql}`, e);
+  }
 }
+
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_jobs_dedupe_key ON jobs (dedupe_key);
+  CREATE INDEX IF NOT EXISTS idx_jobs_scraped_at ON jobs (scraped_at);
+`);
 
 // ── JSON field helpers ───────────────────────────────────────────────────
 

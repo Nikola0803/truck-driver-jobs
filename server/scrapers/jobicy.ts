@@ -7,6 +7,7 @@
  * Volume is lower (~20-50 CDL results) but completely free and reliable.
  */
 import type { ScrapedJob } from "./types.js";
+import { keepTruckingJobs } from "./relevance.js";
 
 const BASE = "https://jobicy.com/api/v2/remote-jobs";
 
@@ -122,5 +123,5 @@ export async function fetchJobicyJobs(): Promise<ScrapedJob[]> {
   }
 
   console.log(`[Jobicy] Total: ${results.length} CDL jobs`);
-  return results;
+  return keepTruckingJobs(results, "Jobicy");
 }

@@ -23,6 +23,7 @@ import { fetchJobDataLakeJobs } from "./scrapers/jobdatalake.js";
 import { fetchSerpApiJobs } from "./scrapers/serpapi.js";
 import { registerAiSearch } from "./seo/aiSearch.js";
 import { buildJobPostingJsonLd, jsonLdScript, stateCode, stateName as stateFullName, stateSlug } from "./seo/jobPosting.js";
+import { registerExtraSources } from "./extraSources.js";
 import type { ScrapedJob } from "./scrapers/types.js";
 import { upsertJobs, refreshDedupeKeys, expireStaleJobs } from "./jobStore.js";
 import {
@@ -2974,6 +2975,10 @@ if (existsSync(STATIC_DIR)) {
     console.log(`[Startup] DB healthy — ${activeCount} active jobs`);
   }
 }
+
+// Extra job sources (CPC XML feeds, Jooble, nightly JobDataLake/SerpApi)
+// and the nightly off-topic cleanup. See server/extraSources.ts.
+registerExtraSources({ db, upsertJobs });
 
 // ────────────────────────────────────────────────────────────────────────
 const PORT = Number(process.env.PORT ?? 3001);

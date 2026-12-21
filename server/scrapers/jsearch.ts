@@ -1,4 +1,5 @@
 import type { ScrapedJob } from "./types.js";
+import { isRelevantTruckingJobTitle } from "./types.js";
 
 const BASE = "https://jsearch.p.rapidapi.com/search-v2";
 
@@ -158,15 +159,7 @@ export async function fetchJSearchJobs(rapidApiKey: string): Promise<ScrapedJob[
         if (byKey.has(dupKey)) continue;
         byKey.set(dupKey, true);
 
-        // Queries already target CDL jobs — just skip non-driving roles
-        const titleLower = (job.job_title ?? "").toLowerCase();
-        const isNonDriving =
-          titleLower.includes("software") ||
-          titleLower.includes("engineer") ||
-          titleLower.includes("accountant") ||
-          titleLower.includes("recruiter") ||
-          titleLower.includes("manager") && !titleLower.includes("driver");
-        if (isNonDriving) continue;
+        if (!isRelevantTruckingJobTitle(job.job_title ?? "")) continue;
 
         const text = `${job.job_title} ${job.job_description ?? ""}`;
 

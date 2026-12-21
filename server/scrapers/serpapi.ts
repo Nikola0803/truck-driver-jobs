@@ -4,6 +4,7 @@
  * API: GET https://serpapi.com/search.json?engine=google_jobs&q=...&api_key=...
  */
 import type { ScrapedJob } from "./types.js";
+import { isRelevantTruckingJobTitle } from "./types.js";
 
 const BASE = "https://serpapi.com/search.json";
 
@@ -129,6 +130,7 @@ export async function fetchSerpApiJobs(apiKey: string): Promise<ScrapedJob[]> {
         const dedupKey = `${title}||${company}`.toLowerCase();
 
         if (!title || seen.has(dedupKey)) continue;
+        if (!isRelevantTruckingJobTitle(title)) continue;
         seen.add(dedupKey);
 
         // Flatten highlights into description supplement

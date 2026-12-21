@@ -15,6 +15,7 @@ import { fetchAdzunaJobs } from "./scrapers/adzuna.js";
 import { fetchJobicyJobs } from "./scrapers/jobicy.js";
 import { fetchUSAJobsJobs } from "./scrapers/usajobs.js";
 import { registerScheduledTask } from "./scheduler.js";
+import { resolveSlug } from "../src/lib/seoSlugs.js";
 import { fetchCareerjetJobs } from "./scrapers/careerjet.js";
 import { fetchJSearchJobs } from "./scrapers/jsearch.js";
 import { fetchIndeedJobs } from "./scrapers/indeed-rss.js";
@@ -2549,31 +2550,12 @@ function injectSeoIntoHtml(html: string, patches: {
   return result;
 }
 
-// ── Slug maps (mirrors src/lib/seoSlugs.ts) ──────────────────────────────
-const STATE_SLUGS: Record<string, { abbr: string; name: string }> = {
-  "texas":          { abbr: "TX", name: "Texas" },
-  "florida":        { abbr: "FL", name: "Florida" },
-  "georgia":        { abbr: "GA", name: "Georgia" },
-  "illinois":       { abbr: "IL", name: "Illinois" },
-  "pennsylvania":   { abbr: "PA", name: "Pennsylvania" },
-  "ohio":           { abbr: "OH", name: "Ohio" },
-  "mississippi":    { abbr: "MS", name: "Mississippi" },
-  "indiana":        { abbr: "IN", name: "Indiana" },
-  "north-carolina": { abbr: "NC", name: "North Carolina" },
-  "alabama":        { abbr: "AL", name: "Alabama" },
-  "virginia":       { abbr: "VA", name: "Virginia" },
-  "california":     { abbr: "CA", name: "California" },
-  "tennessee":      { abbr: "TN", name: "Tennessee" },
-  "south-carolina": { abbr: "SC", name: "South Carolina" },
-  "new-jersey":     { abbr: "NJ", name: "New Jersey" },
-  "wisconsin":      { abbr: "WI", name: "Wisconsin" },
-  "new-york":       { abbr: "NY", name: "New York" },
-  "maryland":       { abbr: "MD", name: "Maryland" },
-  "louisiana":      { abbr: "LA", name: "Louisiana" },
-};
-const EQUIPMENT_SLUGS: Record<string, string> = {
-  "dry-van": "Dry Van", "flatbed": "Flatbed", "reefer": "Reefer", "tanker": "Tanker",
-};
+// Slug maps live in src/lib/seoSlugs.ts and are shared with the React app,
+// so a /cdl-jobs/ page added to the sitemap is always known to the server too.
+
+// Replace the shell's robots meta instead of appending a second one.
+const setRobots = (html: string, content: string) =>
+  html.replace(/<meta name="robots" content="[^"]*"\s*\/?>/, `<meta name="robots" content="${content}" />`);
 
 if (existsSync(STATIC_DIR)) {
   // Job detail pages — inject SEO before serving SPA shell
@@ -2598,8 +2580,7 @@ if (existsSync(STATIC_DIR)) {
     // Unknown job ID — return a real 404 so Google doesn't soft-404 flag us
     if (!job) {
       return c.html(
-        html.replace(/<title>[^<]*<\/title>/, "<title>Job Not Found | TruckDriverJobs.co</title>")
-            .replace("</head>", `<meta name="robots" content="noindex,follow" />\n</head>`),
+        setRobots(html.replace(/<title>[^<]*<\/title>/, "<title>Job Not Found | TruckDriverJobs.co</title>"), "noindex,follow"),
         404
       );
     }
@@ -2733,7 +2714,11 @@ if (existsSync(STATIC_DIR)) {
         <p>Posted: ${datePosted} · Expires: ${validThrough}</p>
       </article>`;
 
-    return c.html(injectSeoIntoHtml(html, { title: titleText, description: descText, canonical, jsonLd, bodyContent }));
+    // A filled posting stays reachable for visitors and keeps passing link
+    // equity via follow, but is noindexed: Google treats an indexable
+    // "position filled" page as a soft 404.
+    const page = injectSeoIntoHtml(html, { title: titleText, description: descText, canonical, jsonLd, bodyContent });
+    return c.html(isExpired ? setRobots(page, "noindex,follow") : page);
   });
 
   // Programmatic SEO pages — /cdl-jobs/:slug
@@ -2749,27 +2734,44 @@ if (existsSync(STATIC_DIR)) {
     const DOMAIN = "https://truckdriverjobs.co";
     const canonical = `${DOMAIN}/cdl-jobs/${slug}`;
 
-    const stateInfo = STATE_SLUGS[slug];
-    const equipmentLabel = EQUIPMENT_SLUGS[slug];
+    const resolved = resolveSlug(slug);
 
-    if (!stateInfo && !equipmentLabel) return c.html(html);
+    // Unknown slug: a real 404, not the bare app shell at 200 (a soft 404).
+    if (!resolved) {
+      return c.html(
+        setRobots(html.replace(/<title>[^<]*<\/title>/, "<title>Page Not Found | TruckDriverJobs.co</title>"), "noindex,follow"),
+        404
+      );
+    }
 
-    let titleText: string, descText: string, count = 0;
+    let titleText: string, descText: string;
+    let where: string, params: string[];
+    const year = new Date().getFullYear();
 
-    if (stateInfo) {
-      const row = db.prepare(
-        "SELECT COUNT(*) as c FROM jobs WHERE status='active' AND (state = ? OR state = ?)"
-      ).get(stateInfo.abbr, stateInfo.name) as any;
-      count = row?.c ?? 0;
-      titleText = `CDL Jobs in ${stateInfo.name} (${new Date().getFullYear()})`;
-      descText = `Find ${count} CDL truck driving jobs in ${stateInfo.name} from verified carriers. Dry Van, Flatbed, Reefer and Tanker positions available. Apply in 30 seconds — no resume needed.`;
+    if (resolved.type === "state") {
+      const st = resolved.state;
+      where = "(state = ? OR state = ?)";
+      params = [st.abbr, st.name];
+      titleText = `CDL Jobs in ${st.name} (${year})`;
+    } else if (resolved.type === "equipment") {
+      where = "equipment = ?";
+      params = [resolved.equipment.dbValue];
+      titleText = `${resolved.equipment.label} CDL Truck Driving Jobs`;
     } else {
-      const row = db.prepare(
-        "SELECT COUNT(*) as c FROM jobs WHERE status='active' AND equipment = ?"
-      ).get(equipmentLabel) as any;
-      count = row?.c ?? 0;
-      titleText = `${equipmentLabel} CDL Truck Driving Jobs`;
-      descText = `Find ${count} ${equipmentLabel} CDL truck driving jobs across the US from verified carriers. OTR, Regional, and Local routes available. Apply in 30 seconds — no resume needed.`;
+      where = "route_type = ?";
+      params = [resolved.route.dbValue];
+      titleText = `${resolved.route.label} CDL Truck Driving Jobs (${year})`;
+    }
+
+    const row = db.prepare(`SELECT COUNT(*) as c FROM jobs WHERE status='active' AND ${where}`).get(...params) as any;
+    const count: number = row?.c ?? 0;
+
+    if (resolved.type === "state") {
+      descText = `Find ${count} CDL truck driving jobs in ${resolved.state.name} from verified carriers. Dry Van, Flatbed, Reefer and Tanker positions available. Apply in 30 seconds — no resume needed.`;
+    } else if (resolved.type === "equipment") {
+      descText = `Find ${count} ${resolved.equipment.label} CDL truck driving jobs across the US from verified carriers. OTR, Regional, and Local routes available. Apply in 30 seconds — no resume needed.`;
+    } else {
+      descText = `Find ${count} ${resolved.route.shortDesc} CDL truck driving jobs from verified carriers. Dry Van, Flatbed, Reefer and Tanker positions available. Apply in 30 seconds — no resume needed.`;
     }
 
     const jsonLd: Record<string, unknown>[] = [{
@@ -2783,16 +2785,9 @@ if (existsSync(STATIC_DIR)) {
 
     // Fetch top 5 jobs for this page to inject crawlable content
     const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-    let topJobs: any[] = [];
-    if (stateInfo) {
-      topJobs = db.prepare(
-        "SELECT id, title, company, location, pay_rate FROM jobs WHERE status='active' AND (state=? OR state=?) ORDER BY created_at DESC LIMIT 5"
-      ).all(stateInfo.abbr, stateInfo.name) as any[];
-    } else if (equipmentLabel) {
-      topJobs = db.prepare(
-        "SELECT id, title, company, location, pay_rate FROM jobs WHERE status='active' AND equipment=? ORDER BY created_at DESC LIMIT 5"
-      ).all(equipmentLabel) as any[];
-    }
+    const topJobs = db.prepare(
+      `SELECT id, title, company, location, pay_rate FROM jobs WHERE status='active' AND ${where} ORDER BY created_at DESC LIMIT 5`
+    ).all(...params) as any[];
     const jobListHtml = topJobs.map((j: any) => {
       const slug = toJobSlug(j.id, j.title ?? "", j.company ?? "");
       return `<li><a href="https://truckdriverjobs.co/jobs/${slug}">${escHtml(j.title)} at ${escHtml(j.company)} — ${escHtml(j.location)}${j.pay_rate ? " · " + escHtml(j.pay_rate) : ""}</a></li>`;
@@ -2805,7 +2800,9 @@ if (existsSync(STATIC_DIR)) {
         <p><a href="https://truckdriverjobs.co/jobs">View all CDL truck driving jobs</a></p>
       </article>`;
 
-    return c.html(injectSeoIntoHtml(html, { title: titleText, description: descText, canonical, jsonLd, bodyContent: cdlBodyContent }));
+    const cdlPage = injectSeoIntoHtml(html, { title: titleText, description: descText, canonical, jsonLd, bodyContent: cdlBodyContent });
+    // No open jobs means a near-empty listing, which Google reads as a soft 404.
+    return c.html(count === 0 ? setRobots(cdlPage, "noindex,follow") : cdlPage);
   });
 
   // Blog post pages — inject SEO before serving SPA shell
@@ -2824,8 +2821,7 @@ if (existsSync(STATIC_DIR)) {
 
     if (!post) {
       return c.html(
-        html.replace(/<title>[^<]*<\/title>/, "<title>Post Not Found | TruckDriverJobs.co</title>")
-            .replace("</head>", `<meta name="robots" content="noindex,follow" />\n</head>`),
+        setRobots(html.replace(/<title>[^<]*<\/title>/, "<title>Post Not Found | TruckDriverJobs.co</title>"), "noindex,follow"),
         404
       );
     }

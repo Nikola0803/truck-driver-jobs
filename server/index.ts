@@ -279,11 +279,12 @@ app.post("/api/rpc/generate-content", async (c) => {
 // GENERIC REST HANDLER
 // ────────────────────────────────────────────────────────────────────────
 
-const PUBLIC_TABLES = new Set(["jobs", "blog_posts", "recruitment_groups"]);
+const PUBLIC_TABLES = new Set(["jobs", "blog_posts", "recruitment_groups", "service_providers"]);
 const ALLOWED_TABLES = new Set([
   "jobs", "profiles", "saved_jobs", "applications",
   "campaigns", "content_templates", "recruitment_groups",
   "queued_posts", "published_posts", "blog_posts", "analytics_events",
+  "service_providers",
 ]);
 
 // Parse PostgREST-style select: "*, campaigns(name), recruitment_groups(name, url)"

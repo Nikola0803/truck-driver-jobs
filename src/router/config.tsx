@@ -34,6 +34,8 @@ import MatchPage from "../pages/match/page";
 import AdminLeads from "../pages/admin/leads/page";
 import AdminUsers from "../pages/admin/users/page";
 import CdlJobsPage from "../pages/cdl-jobs/page";
+import DirectoryManager from "../pages/admin/directory/page";
+import Directory from "../pages/directory/page";
 
 const routes: RouteObject[] = [
   {
@@ -90,6 +92,7 @@ const routes: RouteObject[] = [
       { path: "analytics/rankings", element: <AnalyticsRankings /> },
       { path: "jobs", element: <AdminJobs /> },
       { path: "blog", element: <BlogManager /> },
+      { path: "directory", element: <DirectoryManager /> },
       { path: "seo", element: <SeoPages /> },
       { path: "scraper", element: <ScraperPage /> },
       { path: "leads", element: <AdminLeads /> },
@@ -119,6 +122,10 @@ const routes: RouteObject[] = [
   {
     path: "/cdl-jobs/:slug",
     element: <CdlJobsPage />,
+  },
+  {
+    path: "/directory",
+    element: <Directory />,
   },
   {
     path: "*",

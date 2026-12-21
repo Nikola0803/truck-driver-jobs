@@ -24,6 +24,7 @@ import { fetchSerpApiJobs } from "./scrapers/serpapi.js";
 import { registerAiSearch } from "./seo/aiSearch.js";
 import { buildJobPostingJsonLd, jsonLdScript, stateCode, stateName as stateFullName, stateSlug } from "./seo/jobPosting.js";
 import type { ScrapedJob } from "./scrapers/types.js";
+import { upsertJobs, refreshDedupeKeys, expireStaleJobs } from "./jobStore.js";
 import {
   sendAdminLeadAlert,
   sendDriverConfirmation,
@@ -107,7 +108,8 @@ function requireAuth(c: any) {
 function requireAdmin(c: any) {
   const user = (c as any).user;
   if (!user) return c.json({ message: "Unauthorized" }, 401);
-  if (!user.is_admin) return c.json({ message: "Forbidden" }, 403);
+  const row = db.prepare("SELECT is_admin FROM profiles WHERE id = ?").get(user.sub) as any;
+  if (!row?.is_admin) return c.json({ message: "Forbidden" }, 403);
   return null;
 }
 
@@ -284,13 +286,51 @@ app.post("/api/rpc/generate-content", async (c) => {
 // GENERIC REST HANDLER
 // ────────────────────────────────────────────────────────────────────────
 
-const PUBLIC_TABLES = new Set(["jobs", "blog_posts", "recruitment_groups", "service_providers"]);
+// Anyone may read these. Everything else needs a login, and most of it needs admin.
+const PUBLIC_TABLES = new Set(["jobs", "blog_posts", "service_providers"]);
 const ALLOWED_TABLES = new Set([
   "jobs", "profiles", "saved_jobs", "applications",
   "campaigns", "content_templates", "recruitment_groups",
   "queued_posts", "published_posts", "blog_posts", "analytics_events",
   "service_providers",
 ]);
+// Tables a signed-in driver may read, limited to their own rows (by this column)
+const OWNER_COLUMN: Record<string, string> = { saved_jobs: "user_id", applications: "user_id", profiles: "id" };
+// What a signed-in driver may write on their own rows. Everything else is admin-only.
+const OWNER_WRITES: Record<string, { insertColumns: string[]; canDelete: boolean }> = {
+  saved_jobs: { insertColumns: ["job_id"], canDelete: true },
+};
+// Never returned or filtered on through the generic API, even for admins
+const HIDDEN_COLUMNS = new Set(["password_hash"]);
+
+class BadRequest extends Error {}
+
+const columnCache = new Map<string, Set<string>>();
+function columnsOf(table: string): Set<string> {
+  let cols = columnCache.get(table);
+  if (!cols) {
+    // table names only ever come from ALLOWED_TABLES / FK_MAP, never straight from the request
+    cols = new Set((db.prepare(`PRAGMA table_info(${table})`).all() as any[]).map((r) => r.name as string));
+    columnCache.set(table, cols);
+  }
+  return cols;
+}
+
+/** Column names are pasted into SQL, so every one must be a real, visible column of that table. */
+function checkColumn(table: string, col: string): string {
+  const name = String(col ?? "").trim();
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || HIDDEN_COLUMNS.has(name) || !columnsOf(table).has(name)) {
+    throw new BadRequest(`Unknown column: ${name.slice(0, 60)}`);
+  }
+  return name;
+}
+
+function isAdmin(c: any): boolean {
+  const user = (c as any).user;
+  if (!user) return false;
+  const row = db.prepare("SELECT is_admin FROM profiles WHERE id = ?").get(user.sub) as any;
+  return !!row?.is_admin;
+}
 
 // Parse PostgREST-style select: "*, campaigns(name), recruitment_groups(name, url)"
 function parseSelectParam(selectStr: string, mainTable: string): {
@@ -318,15 +358,15 @@ function parseSelectParam(selectStr: string, mainTable: string): {
     const joinMatch = part.match(/^(\w+)\((.+)\)$/);
     if (joinMatch) {
       const alias = joinMatch[1];  // e.g. "campaigns"
-      const colsStr = joinMatch[2]; // e.g. "name, url"
-      const cols = colsStr.split(",").map((s) => s.trim());
-      // Find FK column
-      const fkCol = Object.entries(fkMap).find(([, refTable]) => refTable === alias)?.[0] ?? `${alias}_id`;
+      // Only follow known foreign keys, and never into the users table
+      const fkCol = Object.entries(fkMap).find(([, refTable]) => refTable === alias)?.[0];
+      if (!fkCol || alias === "users") throw new BadRequest(`Cannot join ${alias.slice(0, 60)}`);
+      const cols = joinMatch[2].split(",").map((s) => checkColumn(alias, s));
       joins.push({ alias, table: alias, fkCol, cols });
     } else if (part === "*") {
       mainColParts.push(`${mainTable}.*`);
     } else {
-      mainColParts.push(`${mainTable}.${part}`);
+      mainColParts.push(`${mainTable}.${checkColumn(mainTable, part)}`);
     }
   }
 
@@ -360,10 +400,11 @@ function buildWhere(table: string, query: Record<string, string | string[]>): { 
   const conditions: string[] = [];
   const params: any[] = [];
 
-  for (const [key, rawVal] of Object.entries(query)) {
-    if (skip.has(key)) continue;
+  for (const [rawKey, rawVal] of Object.entries(query)) {
+    if (skip.has(rawKey)) continue;
     const val = Array.isArray(rawVal) ? rawVal[0] : rawVal;
     if (typeof val !== "string") continue;
+    const key = checkColumn(table, rawKey);
     if (val.startsWith("eq.")) { conditions.push(`${table}.${key} = ?`); params.push(val.slice(3)); }
     else if (val.startsWith("neq.")) { conditions.push(`${table}.${key} != ?`); params.push(val.slice(4)); }
     else if (val.startsWith("is.")) {
@@ -383,15 +424,29 @@ function buildWhere(table: string, query: Record<string, string | string[]>): { 
   return { clause: conditions.length ? " WHERE " + conditions.join(" AND ") : "", params };
 }
 
+/** Adds a condition to an existing WHERE clause (or starts one). */
+function andWhere(where: { clause: string; params: any[] }, condition: string, ...values: any[]) {
+  return {
+    clause: where.clause ? `${where.clause} AND ${condition}` : ` WHERE ${condition}`,
+    params: [...where.params, ...values],
+  };
+}
+
 function buildOrder(table: string, query: Record<string, string | string[]>): string {
   const orderParam = query.order;
   if (!orderParam) return "";
   const orders = Array.isArray(orderParam) ? orderParam : [orderParam];
   const clauses = orders.map((o) => {
     const [col, dir] = o.split(".");
-    return `${table}.${col} ${dir === "desc" ? "DESC" : "ASC"}`;
+    return `${table}.${checkColumn(table, col)} ${dir === "desc" ? "DESC" : "ASC"}`;
   });
   return " ORDER BY " + clauses.join(", ");
+}
+
+/** Positive whole number from a query param, or null. */
+function toCount(value: string | undefined): number | null {
+  const n = parseInt(value ?? "", 10);
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
 // Reconstruct nested join objects from flat "__join_alias_col" columns
@@ -955,32 +1010,49 @@ app.get("/api/jobs/meta", (c) => {
   return c.json({ categories, employers, location_types });
 });
 
+// Generic handlers answer 400 (not 500) when a request names an unknown column or join
+app.onError((err, c) => {
+  if (err instanceof BadRequest) return c.json({ message: err.message }, 400);
+  console.error(err);
+  return c.json({ message: "Server error" }, 500);
+});
+
 // GET /api/:table
 app.get("/api/:table", (c) => {
   const table = c.req.param("table");
   if (!ALLOWED_TABLES.has(table)) return c.json({ message: "Not found" }, 404);
 
-  if (!PUBLIC_TABLES.has(table)) {
-    const denied = requireAuth(c); if (denied) return denied;
-  }
-
   const query = c.req.query() as Record<string, string>;
+  let where = buildWhere(table, query);
+
+  if (!isAdmin(c)) {
+    if (OWNER_COLUMN[table]) {
+      // Drivers only ever see their own saved jobs, applications and profile
+      const denied = requireAuth(c); if (denied) return denied;
+      where = andWhere(where, `${table}.${OWNER_COLUMN[table]} = ?`, (c as any).user.sub);
+    } else if (PUBLIC_TABLES.has(table)) {
+      // Unpublished blog drafts stay private
+      if (table === "blog_posts") where = andWhere(where, "blog_posts.status = 'published'");
+    } else {
+      const denied = requireAdmin(c); if (denied) return denied;
+    }
+  }
 
   // Count-only request
   if (query.head === "true" || query.count === "exact") {
-    const { clause, params } = buildWhere(table, query);
-    const row = db.prepare(`SELECT COUNT(*) as count FROM ${table}${clause}`).get(...params) as any;
+    const row = db.prepare(`SELECT COUNT(*) as count FROM ${table}${where.clause}`).get(...where.params) as any;
     return c.json({ count: row.count });
   }
 
   const { sql: selectSql, cols: joinAliases } = buildSelect(table, query);
-  const { clause, params } = buildWhere(table, query);
   const order = buildOrder(table, query);
-  const limitParam = query.limit ? ` LIMIT ${parseInt(query.limit)}` : "";
-  const offsetParam = query.offset ? ` OFFSET ${parseInt(query.offset)}` : "";
+  const limit = toCount(query.limit);
+  const offset = toCount(query.offset);
+  const limitSql = limit !== null ? ` LIMIT ${limit}` : offset !== null ? " LIMIT -1" : "";
+  const offsetSql = offset !== null ? ` OFFSET ${offset}` : "";
 
-  const fullSql = selectSql + clause + order + limitParam + offsetParam;
-  let rows = db.prepare(fullSql).all(...params) as Record<string, any>[];
+  const fullSql = selectSql + where.clause + order + limitSql + offsetSql;
+  let rows = db.prepare(fullSql).all(...where.params) as Record<string, any>[];
 
   rows = rows.map((row) => parseRow(table, nestJoinCols(row, joinAliases)));
 
@@ -993,67 +1065,96 @@ app.post("/api/:table", async (c) => {
   if (!ALLOWED_TABLES.has(table)) return c.json({ message: "Not found" }, 404);
   const denied = requireAuth(c); if (denied) return denied;
 
+  const ownerRule = OWNER_WRITES[table];
+  if (!isAdmin(c) && !ownerRule) return c.json({ message: "Forbidden" }, 403);
+
   const body = await c.req.json().catch(() => null);
   if (!body) return c.json({ message: "Invalid JSON" }, 400);
 
-  const rows = Array.isArray(body) ? body : [body];
-  const inserted: any[] = [];
-
-  for (const raw of rows) {
-    const row = stringifyRow(table, raw);
+  const rawRows = Array.isArray(body) ? body : [body];
+  const rows = rawRows.map((raw) => {
+    if (!raw || typeof raw !== "object") throw new BadRequest("Invalid row");
+    let row: Record<string, any> = stringifyRow(table, raw);
+    if (!isAdmin(c)) {
+      // Drivers may only set the allowed fields, and the row is always theirs
+      row = Object.fromEntries(Object.entries(row).filter(([k]) => ownerRule.insertColumns.includes(k)));
+      row[OWNER_COLUMN[table]] = (c as any).user.sub;
+    }
     // Remove undefined / null id for autoincrement tables
-    if ("id" in row && row.id === undefined) delete row.id;
-    const cols = Object.keys(row);
-    if (!cols.length) return c.json({ message: "Empty body" }, 400);
-    const placeholders = cols.map(() => "?").join(", ");
-    const stmt = db.prepare(`INSERT INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`);
-    const info = stmt.run(...cols.map((col) => row[col]));
-    const newId = info.lastInsertRowid;
-    const created = db.prepare(`SELECT * FROM ${table} WHERE rowid = ?`).get(newId) as any;
-    inserted.push(parseRow(table, created));
-  }
+    if ("id" in row && (row.id === undefined || row.id === null)) delete row.id;
+    for (const col of Object.keys(row)) checkColumn(table, col);
+    if (!Object.keys(row).length) throw new BadRequest("Empty body");
+    return row;
+  });
+
+  const inserted: any[] = [];
+  db.transaction(() => {
+    for (const row of rows) {
+      const cols = Object.keys(row);
+      const placeholders = cols.map(() => "?").join(", ");
+      const info = db.prepare(`INSERT INTO ${table} (${cols.join(", ")}) VALUES (${placeholders})`)
+        .run(...cols.map((col) => row[col]));
+      if (table === "jobs") refreshDedupeKeys([info.lastInsertRowid]);
+      const created = db.prepare(`SELECT * FROM ${table} WHERE rowid = ?`).get(info.lastInsertRowid) as any;
+      inserted.push(parseRow(table, created));
+    }
+  })();
 
   return c.json(inserted, 201);
 });
 
-// PATCH /api/:table
+// PATCH /api/:table — admin only
 app.patch("/api/:table", async (c) => {
-  const table = c.req.param("table");
-  if (!ALLOWED_TABLES.has(table)) return c.json({ message: "Not found" }, 404);
-  const denied = requireAuth(c); if (denied) return denied;
-
-  const body = await c.req.json().catch(() => null);
-  if (!body) return c.json({ message: "Invalid JSON" }, 400);
-
-  const query = c.req.query() as Record<string, string>;
-  const row = stringifyRow(table, body);
-  // Add updated_at if column exists
-  if (["jobs", "campaigns", "blog_posts"].includes(table)) row.updated_at = new Date().toISOString();
-
-  const setCols = Object.keys(row);
-  if (!setCols.length) return c.json({ message: "Empty body" }, 400);
-
-  const setClause = setCols.map((c) => `${c} = ?`).join(", ");
-  const { clause, params } = buildWhere(table, query);
-  if (!clause) return c.json({ message: "No filter provided — refusing blind update" }, 400);
-
-  db.prepare(`UPDATE ${table} SET ${setClause}${clause}`).run(...setCols.map((col) => row[col]), ...params);
-
-  const updated = db.prepare(`SELECT * FROM ${table}${clause}`).all(...params) as any[];
-  return c.json(updated.map((r) => parseRow(table, r)));
-});
-
-// DELETE /api/:table
-app.delete("/api/:table", (c) => {
   const table = c.req.param("table");
   if (!ALLOWED_TABLES.has(table)) return c.json({ message: "Not found" }, 404);
   const denied = requireAdmin(c); if (denied) return denied;
 
-  const query = c.req.query() as Record<string, string>;
-  const { clause, params } = buildWhere(table, query);
-  if (!clause) return c.json({ message: "No filter — refusing blind delete" }, 400);
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ message: "Invalid JSON" }, 400);
 
-  db.prepare(`DELETE FROM ${table}${clause}`).run(...params);
+  const query = c.req.query() as Record<string, string>;
+  const row = stringifyRow(table, body);
+  delete row.id;
+  // Add updated_at if column exists
+  if (["jobs", "campaigns", "blog_posts"].includes(table)) row.updated_at = new Date().toISOString();
+
+  const setCols = Object.keys(row).map((col) => checkColumn(table, col));
+  if (!setCols.length) return c.json({ message: "Empty body" }, 400);
+
+  const setClause = setCols.map((col) => `${col} = ?`).join(", ");
+  const { clause, params } = buildWhere(table, query);
+  if (!clause) return c.json({ message: "No filter provided — refusing blind update" }, 400);
+
+  // Find the rows first so a change to the filtered column can't lose track of them
+  const ids = (db.prepare(`SELECT ${table}.rowid AS rid FROM ${table}${clause}`).all(...params) as any[]).map((r) => r.rid);
+  if (!ids.length) return c.json([]);
+  const idList = ids.map(() => "?").join(",");
+
+  db.transaction(() => {
+    db.prepare(`UPDATE ${table} SET ${setClause} WHERE rowid IN (${idList})`).run(...setCols.map((col) => row[col]), ...ids);
+    if (table === "jobs") refreshDedupeKeys(ids);
+  })();
+
+  const updated = db.prepare(`SELECT * FROM ${table} WHERE rowid IN (${idList})`).all(...ids) as any[];
+  return c.json(updated.map((r) => parseRow(table, r)));
+});
+
+// DELETE /api/:table — admin, or a driver removing their own saved job
+app.delete("/api/:table", (c) => {
+  const table = c.req.param("table");
+  if (!ALLOWED_TABLES.has(table)) return c.json({ message: "Not found" }, 404);
+  const denied = requireAuth(c); if (denied) return denied;
+
+  const query = c.req.query() as Record<string, string>;
+  let where = buildWhere(table, query);
+  if (!where.clause) return c.json({ message: "No filter — refusing blind delete" }, 400);
+
+  if (!isAdmin(c)) {
+    if (!OWNER_WRITES[table]?.canDelete) return c.json({ message: "Forbidden" }, 403);
+    where = andWhere(where, `${table}.${OWNER_COLUMN[table]} = ?`, (c as any).user.sub);
+  }
+
+  db.prepare(`DELETE FROM ${table}${where.clause}`).run(...where.params);
   return c.json({ ok: true });
 });
 
@@ -1084,54 +1185,7 @@ app.post("/api/admin/scrape/adzuna", async (c) => {
       return c.json({ jobs, count: jobs.length });
     }
 
-    let inserted = 0, updated = 0;
-    const now = new Date().toISOString();
-
-    for (const job of jobs) {
-      const existing = db.prepare(
-        "SELECT id FROM jobs WHERE title = ? AND company = ? LIMIT 1"
-      ).get(job.title, job.company) as any;
-
-      const row = {
-        title: job.title,
-        company: job.company,
-        location: job.location,
-        city: job.city ?? null,
-        state: job.state ?? null,
-        route_type: job.route_type ?? null,
-        equipment: job.equipment ?? "Dry Van",
-        home_time: job.home_time ?? null,
-        description: job.description ?? null,
-        pay_rate: job.pay_rate ?? null,
-        pay_period: job.pay_period ?? null,
-        benefits: "[]",
-        requirements: "[]",
-        source_url: job.source_url,
-        source_carrier: job.source_carrier,
-        external_apply_url: job.external_apply_url ?? null,
-        is_aggregated: 1,
-        scraped_at: now,
-        status: "active",
-      };
-
-      if (existing) {
-        db.prepare(
-          `UPDATE jobs SET route_type=?, equipment=?, home_time=?, description=?,
-           pay_rate=?, pay_period=?, source_url=?, status='active', scraped_at=?, updated_at=? WHERE id=?`
-        ).run(
-          row.route_type, row.equipment, row.home_time, row.description,
-          row.pay_rate, row.pay_period, row.source_url, now, now, existing.id
-        );
-        updated++;
-      } else {
-        const cols = Object.keys(row);
-        db.prepare(
-          `INSERT INTO jobs (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`
-        ).run(...cols.map((k) => (row as any)[k]));
-        inserted++;
-      }
-    }
-
+    const { inserted, updated } = upsertJobs(jobs);
     return c.json({ ok: true, total: jobs.length, inserted, updated });
   } catch (e: any) {
     return c.json({ message: e?.message ?? "Adzuna fetch failed" }, 500);
@@ -1233,54 +1287,7 @@ app.post("/api/admin/scrape/usajobs", async (c) => {
       return c.json({ jobs, count: jobs.length });
     }
 
-    let inserted = 0, updated = 0;
-    const now = new Date().toISOString();
-
-    for (const job of jobs) {
-      const existing = db.prepare(
-        "SELECT id FROM jobs WHERE title = ? AND company = ? LIMIT 1"
-      ).get(job.title, job.company) as any;
-
-      const row = {
-        title: job.title,
-        company: job.company,
-        location: job.location,
-        city: job.city ?? null,
-        state: job.state ?? null,
-        route_type: job.route_type ?? null,
-        equipment: job.equipment ?? "Dry Van",
-        home_time: null,
-        description: job.description ?? null,
-        pay_rate: job.pay_rate ?? null,
-        pay_period: job.pay_period ?? null,
-        benefits: "[]",
-        requirements: "[]",
-        source_url: job.source_url,
-        source_carrier: job.source_carrier,
-        external_apply_url: job.external_apply_url ?? null,
-        is_aggregated: 1,
-        scraped_at: now,
-        status: "active",
-      };
-
-      if (existing) {
-        db.prepare(
-          `UPDATE jobs SET route_type=?, equipment=?, description=?,
-           pay_rate=?, pay_period=?, source_url=?, status='active', scraped_at=?, updated_at=? WHERE id=?`
-        ).run(
-          row.route_type, row.equipment, row.description,
-          row.pay_rate, row.pay_period, row.source_url, now, now, existing.id
-        );
-        updated++;
-      } else {
-        const cols = Object.keys(row);
-        db.prepare(
-          `INSERT INTO jobs (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`
-        ).run(...cols.map((k) => (row as any)[k]));
-        inserted++;
-      }
-    }
-
+    const { inserted, updated } = upsertJobs(jobs);
     return c.json({ ok: true, total: jobs.length, inserted, updated });
   } catch (e: any) {
     return c.json({ message: e?.message ?? "USAJOBS fetch failed" }, 500);
@@ -1400,64 +1407,7 @@ app.post("/api/admin/scrape/import", async (c) => {
     return c.json({ message: "No jobs provided" }, 400);
   }
 
-  let inserted = 0;
-  let updated = 0;
-  const now = new Date().toISOString();
-
-  for (const job of incomingJobs) {
-    // Check for existing job (same title + company + location)
-    const existing = db.prepare(
-      `SELECT id FROM jobs WHERE title = ? AND company = ? AND location = ? LIMIT 1`
-    ).get(job.title, job.company, job.location) as any;
-
-    const row = {
-      title: job.title ?? "",
-      company: job.company ?? "",
-      location: job.location ?? "",
-      city: job.city ?? null,
-      state: job.state ?? null,
-      route_type: job.route_type ?? null,
-      equipment: job.equipment ?? "Dry Van",
-      experience_required: job.experience_required ?? null,
-      pay_rate: job.pay_rate ?? null,
-      pay_period: job.pay_period ?? null,
-      home_time: job.home_time ?? null,
-      description: job.description ?? null,
-      benefits: JSON.stringify(job.benefits ?? []),
-      requirements: JSON.stringify(job.requirements ?? []),
-      source_url: job.source_url ?? null,
-      source_carrier: job.source_carrier ?? null,
-      external_apply_url: job.external_apply_url ?? null,
-      is_aggregated: 1,
-      scraped_at: now,
-      status: "active",
-    };
-
-    if (existing) {
-      // Update existing
-      db.prepare(`
-        UPDATE jobs SET
-          route_type=?, equipment=?, pay_rate=?, pay_period=?, description=?,
-          benefits=?, requirements=?, source_url=?, external_apply_url=?,
-          status='active', scraped_at=?, updated_at=?
-        WHERE id=?
-      `).run(
-        row.route_type, row.equipment, row.pay_rate, row.pay_period,
-        row.description, row.benefits, row.requirements,
-        row.source_url, row.external_apply_url, row.scraped_at, now,
-        existing.id
-      );
-      updated++;
-    } else {
-      // Insert new
-      const cols = Object.keys(row);
-      db.prepare(
-        `INSERT INTO jobs (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`
-      ).run(...cols.map((k) => (row as any)[k]));
-      inserted++;
-    }
-  }
-
+  const { inserted, updated } = upsertJobs(incomingJobs);
   return c.json({ ok: true, inserted, updated, total: inserted + updated });
 });
 
@@ -1531,7 +1481,7 @@ app.post("/api/admin/scrape/carriers/auto", async (c) => {
 app.post("/api/admin/scrape/all", async (c) => {
   const denied = requireAdmin(c); if (denied) return denied;
 
-  const summary: Record<string, { inserted: number; updated: number; total: number; skipped?: string }> = {};
+  const summary: Record<string, { inserted: number; updated: number; total: number; skipped?: number; error?: string }> = {};
 
   // Jobicy — always free, no key
   try {
@@ -1539,7 +1489,7 @@ app.post("/api/admin/scrape/all", async (c) => {
     const r = upsertJobs(jobs);
     summary.jobicy = { total: jobs.length, ...r };
   } catch (e: any) {
-    summary.jobicy = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+    summary.jobicy = { total: 0, inserted: 0, updated: 0, error: e.message };
   }
 
   // Indeed RSS — free but blocked on VPS datacenter IPs
@@ -1548,7 +1498,7 @@ app.post("/api/admin/scrape/all", async (c) => {
     const r = upsertJobs(jobs);
     summary.indeed = { total: jobs.length, ...r };
   } catch (e: any) {
-    summary.indeed = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+    summary.indeed = { total: 0, inserted: 0, updated: 0, error: e.message };
   }
 
   // JSearch (needs RAPIDAPI_KEY)
@@ -1559,10 +1509,10 @@ app.post("/api/admin/scrape/all", async (c) => {
       const r = upsertJobs(jobs);
       summary.jsearch = { total: jobs.length, ...r };
     } catch (e: any) {
-      summary.jsearch = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+      summary.jsearch = { total: 0, inserted: 0, updated: 0, error: e.message };
     }
   } else {
-    summary.jsearch = { total: 0, inserted: 0, updated: 0, skipped: "RAPIDAPI_KEY not set" };
+    summary.jsearch = { total: 0, inserted: 0, updated: 0, error: "RAPIDAPI_KEY not set" };
   }
 
   // Adzuna (needs keys)
@@ -1574,10 +1524,10 @@ app.post("/api/admin/scrape/all", async (c) => {
       const r = upsertJobs(jobs);
       summary.adzuna = { total: jobs.length, ...r };
     } catch (e: any) {
-      summary.adzuna = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+      summary.adzuna = { total: 0, inserted: 0, updated: 0, error: e.message };
     }
   } else {
-    summary.adzuna = { total: 0, inserted: 0, updated: 0, skipped: "ADZUNA keys not set" };
+    summary.adzuna = { total: 0, inserted: 0, updated: 0, error: "ADZUNA keys not set" };
   }
 
   // USAJOBS (needs key)
@@ -1589,10 +1539,10 @@ app.post("/api/admin/scrape/all", async (c) => {
       const r = upsertJobs(jobs);
       summary.usajobs = { total: jobs.length, ...r };
     } catch (e: any) {
-      summary.usajobs = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+      summary.usajobs = { total: 0, inserted: 0, updated: 0, error: e.message };
     }
   } else {
-    summary.usajobs = { total: 0, inserted: 0, updated: 0, skipped: "USAJOBS keys not set" };
+    summary.usajobs = { total: 0, inserted: 0, updated: 0, error: "USAJOBS keys not set" };
   }
 
   // Careerjet (needs affiliate ID)
@@ -1603,10 +1553,10 @@ app.post("/api/admin/scrape/all", async (c) => {
       const r = upsertJobs(jobs);
       summary.careerjet = { total: jobs.length, ...r };
     } catch (e: any) {
-      summary.careerjet = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+      summary.careerjet = { total: 0, inserted: 0, updated: 0, error: e.message };
     }
   } else {
-    summary.careerjet = { total: 0, inserted: 0, updated: 0, skipped: "CAREERJET_AFFID not set" };
+    summary.careerjet = { total: 0, inserted: 0, updated: 0, error: "CAREERJET_AFFID not set" };
   }
 
   // JobDataLake (needs JOBDATALAKE_API_KEY)
@@ -1617,10 +1567,10 @@ app.post("/api/admin/scrape/all", async (c) => {
       const r = upsertJobs(jobs);
       summary.jobdatalake = { total: jobs.length, ...r };
     } catch (e: any) {
-      summary.jobdatalake = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+      summary.jobdatalake = { total: 0, inserted: 0, updated: 0, error: e.message };
     }
   } else {
-    summary.jobdatalake = { total: 0, inserted: 0, updated: 0, skipped: "JOBDATALAKE_API_KEY not set" };
+    summary.jobdatalake = { total: 0, inserted: 0, updated: 0, error: "JOBDATALAKE_API_KEY not set" };
   }
 
   // SerpApi Google Jobs (needs SERPAPI_KEY)
@@ -1631,10 +1581,10 @@ app.post("/api/admin/scrape/all", async (c) => {
       const r = upsertJobs(jobs);
       summary.serpapi = { total: jobs.length, ...r };
     } catch (e: any) {
-      summary.serpapi = { total: 0, inserted: 0, updated: 0, skipped: e.message };
+      summary.serpapi = { total: 0, inserted: 0, updated: 0, error: e.message };
     }
   } else {
-    summary.serpapi = { total: 0, inserted: 0, updated: 0, skipped: "SERPAPI_KEY not set" };
+    summary.serpapi = { total: 0, inserted: 0, updated: 0, error: "SERPAPI_KEY not set" };
   }
 
   const totalNew = Object.values(summary).reduce((s, v) => s + v.inserted, 0);
@@ -1913,7 +1863,7 @@ app.get("/sitemap.xml", (c) => {
     `SELECT id, title, company, updated_at, created_at FROM jobs
      WHERE status = 'active'
        AND LENGTH(COALESCE(description, '')) >= 200
-       AND created_at >= ?
+       AND datetime(COALESCE(scraped_at, updated_at, created_at)) >= datetime(?)
      ORDER BY created_at DESC
      LIMIT 2000`
   ).all(cutoffDate) as { id: number; title: string; company: string; updated_at: string | null; created_at: string }[];
@@ -1960,85 +1910,7 @@ app.get("/sitemap.xml", (c) => {
   return c.text(xml, 200, { "Content-Type": "application/xml; charset=utf-8" });
 });
 
-// ────────────────────────────────────────────────────────────────────────
-// Category + CDL-class detection helpers
-// ────────────────────────────────────────────────────────────────────────
-function detectCategory(title: string, description?: string | null): string {
-  const t = (title + " " + (description ?? "")).toLowerCase();
-  if (/dispatch|load planner|freight broker|logistics coordinator|logistics manager|load board|carrier relations/.test(t)) return "Dispatch";
-  if (/diesel mechanic|fleet mechanic|fleet technician|lube tech|service tech|preventive maintenance|pm tech|heavy truck tech|trailer mechanic/.test(t)) return "Maintenance";
-  if (/eld|electronic log|telematics|fleet tech|onboard computer|qualcomm|omnitracs/.test(t)) return "ELD & Telematics";
-  if (/safety manager|safety director|dot compliance|compliance officer|driver trainer|driver recruiter|safety coordinator|risk manager|safety specialist/.test(t)) return "Safety & Compliance";
-  if (/terminal manager|fleet manager|operations manager|operations coordinator|transportation manager|warehouse manager/.test(t)) return "Operations";
-  return "CDL Driving";
-}
-
-function detectCdlClass(title: string, description?: string | null): string {
-  const t = (title + " " + (description ?? "")).toLowerCase();
-  if (/cdl[\s-]?a\b|class a\b|class-a/.test(t)) return "A";
-  if (/cdl[\s-]?b\b|class b\b|class-b/.test(t)) return "B";
-  if (/cdl[\s-]?c\b|class c\b|class-c/.test(t)) return "C";
-  if (/no cdl|non-cdl|cdl not required|cdl preferred/.test(t)) return "Non-CDL";
-  if (/cdl/.test(t)) return "A"; // default CDL mention → Class A
-  return "Non-CDL";
-}
-
-// ────────────────────────────────────────────────────────────────────────
-// Shared helper: upsert an array of ScrapedJobs into the DB
-// ────────────────────────────────────────────────────────────────────────
-function upsertJobs(jobs: ScrapedJob[]): { inserted: number; updated: number } {
-  let inserted = 0, updated = 0;
-  const now = new Date().toISOString();
-  for (const job of jobs) {
-    // Dedup by title + company + location so same job posted in different cities isn't collapsed
-    const normalizedLocation = (job.location ?? "").toLowerCase().trim();
-    const existing = db.prepare(
-      "SELECT id FROM jobs WHERE title = ? AND company = ? AND LOWER(TRIM(location)) = ? LIMIT 1"
-    ).get(job.title, job.company, normalizedLocation) as any;
-    const category = detectCategory(job.title, job.description);
-    const cdlClass = detectCdlClass(job.title, job.description);
-    const row = {
-      title: job.title,
-      company: job.company,
-      location: job.location,
-      city: job.city ?? null,
-      state: job.state ?? null,
-      route_type: job.route_type ?? null,
-      equipment: job.equipment ?? "Dry Van",
-      home_time: job.home_time ?? null,
-      description: job.description ?? null,
-      pay_rate: job.pay_rate ?? null,
-      pay_period: job.pay_period ?? null,
-      benefits: "[]",
-      requirements: "[]",
-      source_url: job.source_url,
-      source_carrier: job.source_carrier,
-      external_apply_url: job.external_apply_url ?? null,
-      is_aggregated: 1,
-      scraped_at: now,
-      status: "active",
-      category,
-      cdl_class: cdlClass,
-    };
-    if (existing) {
-      db.prepare(
-        `UPDATE jobs SET route_type=?, equipment=?, home_time=?, description=?,
-         pay_rate=?, pay_period=?, source_url=?, status='active', scraped_at=?,
-         category=?, cdl_class=?, updated_at=? WHERE id=?`
-      ).run(row.route_type, row.equipment, row.home_time, row.description,
-            row.pay_rate, row.pay_period, row.source_url, now,
-            category, cdlClass, now, existing.id);
-      updated++;
-    } else {
-      const cols = Object.keys(row);
-      db.prepare(
-        `INSERT INTO jobs (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`
-      ).run(...cols.map((k) => (row as any)[k]));
-      inserted++;
-    }
-  }
-  return { inserted, updated };
-}
+// upsertJobs() lives in server/jobStore.ts: one duplicate rule and one update rule for every source.
 
 // ────────────────────────────────────────────────────────────────────────
 // Nightly auto-scrape schedule (UTC — roughly 12 AM–5 AM EST)
@@ -2229,20 +2101,16 @@ registerScheduledTask({
 });
 
 // ── Job expiry — runs at 09:00 UTC, after all scrapers finish ────────────────
-// Marks aggregated jobs as inactive if they haven't been re-scraped in 45 days.
-// This prevents stale listings from accumulating forever.
+// Marks aggregated jobs inactive once no scraper has seen them for 14 days
+// (see expireStaleJobs). Jobs you set to paused or filled are never touched.
 registerScheduledTask({
   name: "Job expiry cleanup",
   hourUTC: 9,
   minuteUTC: 0,
   fn: async () => {
-    const cutoff = new Date(Date.now() - 45 * 24 * 60 * 60 * 1000).toISOString();
-    const result = db.prepare(
-      `UPDATE jobs SET status = 'inactive', updated_at = datetime('now')
-       WHERE is_aggregated = 1 AND status = 'active'
-       AND (scraped_at IS NULL OR scraped_at < ?)`
-    ).run(cutoff);
-    console.log(`[Expiry] Marked ${result.changes} stale aggregated jobs as inactive`);
+    const { expired, skippedReason } = expireStaleJobs();
+    if (skippedReason) console.warn(`[Expiry] Skipped: ${skippedReason}`);
+    else console.log(`[Expiry] Marked ${expired} stale aggregated jobs as inactive`);
   },
 });
 
@@ -2305,7 +2173,7 @@ registerScheduledTask({
 
     for (const alert of alerts) {
       // Build query conditions for this subscriber's preferences
-      const conditions: string[] = ["j.status = 'active'", "j.created_at > ?"];
+      const conditions: string[] = ["j.status = 'active'", "datetime(j.created_at) > datetime(?)"];
       const params: any[] = [cutoff];
 
       if (alert.route_type) { conditions.push("j.route_type = ?"); params.push(alert.route_type); }

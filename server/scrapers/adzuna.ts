@@ -1,4 +1,5 @@
 import type { ScrapedJob } from "./types.js";
+import { keepTruckingJobs } from "./relevance.js";
 
 const BASE = "https://api.adzuna.com/v1/api/jobs/us/search";
 
@@ -24,6 +25,13 @@ const CDL_QUERIES = [
   "CDL dedicated driver",
   "truck driver Class A",
   "owner operator CDL",
+  "CDL-B driver",
+  "regional truck driver",
+  "local CDL driver home daily",
+  "team truck driver",
+  "hazmat truck driver",
+  "car hauler driver",
+  "dump truck driver CDL",
 ];
 
 const STATE_MAP: Record<string, string> = {
@@ -97,9 +105,14 @@ export async function fetchAdzunaJobs(appId: string, appKey: string): Promise<Sc
   const byKey = new Map<string, boolean>(); // dedup by title+company
   const results: ScrapedJob[] = [];
 
+  // Each query used to read only page 1 (50 jobs). Adzuna has thousands of
+  // US CDL jobs per query, so read several pages. ADZUNA_PAGES sets how many.
+  const maxPages = Math.max(1, Math.min(20, Number(process.env.ADZUNA_PAGES ?? 5) || 1));
+
   for (const query of CDL_QUERIES) {
+   for (let page = 1; page <= maxPages; page++) {
     try {
-      const url = new URL(`${BASE}/1`);
+      const url = new URL(`${BASE}/${page}`);
       url.searchParams.set("app_id", appId);
       url.searchParams.set("app_key", appKey);
       url.searchParams.set("results_per_page", "50");
@@ -114,16 +127,17 @@ export async function fetchAdzunaJobs(appId: string, appKey: string): Promise<Sc
 
       if (!res.ok) {
         const body = await res.text().catch(() => "");
-        console.warn(`[Adzuna] Query "${query}" returned ${res.status}: ${body.slice(0, 200)}`);
-        continue;
+        console.warn(`[Adzuna] Query "${query}" p${page} returned ${res.status}: ${body.slice(0, 200)}`);
+        break;
       }
 
       const data = (await res.json()) as { results?: AdzunaJob[]; count?: number; error?: string };
       if (data.error) {
-        console.warn(`[Adzuna] API error on "${query}":`, data.error);
-        continue;
+        console.warn(`[Adzuna] API error on "${query}" p${page}:`, data.error);
+        break;
       }
-      console.log(`[Adzuna] "${query}" → ${data.results?.length ?? 0} results (total: ${data.count ?? "?"}`);
+      console.log(`[Adzuna] "${query}" p${page} → ${data.results?.length ?? 0} results (total: ${data.count ?? "?"})`);
+      const pageCount = data.results?.length ?? 0;
 
       for (const job of data.results ?? []) {
         if (seen.has(job.id)) continue;
@@ -156,11 +170,16 @@ export async function fetchAdzunaJobs(appId: string, appKey: string): Promise<Sc
           external_apply_url: job.redirect_url,
         });
       }
+      // Last page reached, or Adzuna has nothing more for this query
+      if (pageCount < 50) break;
+      await new Promise((r) => setTimeout(r, 500)); // stay well under Adzuna's rate limit
     } catch (e) {
-      console.warn(`[Adzuna] Error on "${query}":`, e);
+      console.warn(`[Adzuna] Error on "${query}" p${page}:`, e);
+      break;
     }
+   }
   }
 
   console.log(`[Adzuna] Fetched ${results.length} unique CDL jobs`);
-  return results;
+  return keepTruckingJobs(results, "Adzuna");
 }

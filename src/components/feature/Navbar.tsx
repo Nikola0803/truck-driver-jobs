@@ -67,6 +67,12 @@ export default function Navbar() {
               Find Jobs
             </button>
             <Link
+              to="/jobs?type=office"
+              className="text-sm font-semibold text-brand-text-secondary transition-colors hover:text-brand-text whitespace-nowrap"
+            >
+              Office Jobs
+            </Link>
+            <Link
               to="/blog"
               className="text-sm font-semibold text-brand-text-secondary transition-colors hover:text-brand-text whitespace-nowrap"
             >
@@ -190,6 +196,13 @@ export default function Navbar() {
             >
               Find Jobs
             </button>
+            <Link
+              to="/jobs?type=office"
+              className="text-sm font-semibold text-brand-text-secondary"
+              onClick={() => setMobileOpen(false)}
+            >
+              Office Jobs
+            </Link>
             <Link
               to="/blog"
               className="text-sm font-semibold text-brand-text-secondary"

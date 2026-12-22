@@ -11,6 +11,7 @@
     "dev:client": "vite",
     "dev:server": "tsx watch server/index.ts",
     "db:seed": "tsx server/seed.ts",
+    "db:seed-directory": "tsx server/seedServiceProviders.ts",
     "build": "vite build",
     "start": "tsx server/index.ts",
     "preview": "vite preview",

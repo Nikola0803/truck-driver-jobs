@@ -74,6 +74,12 @@ export default defineConfig({
   build: {
     sourcemap: false,
     outDir: 'dist',
+    modulePreload: {
+      // Vite's default preloads every async chunk reachable anywhere in the
+      // app, which defeats the lazy-loaded admin chunk (~600KB) since it
+      // would still ship a <link rel="modulepreload"> on every public page.
+      resolveDependencies: (_filename, deps) => deps.filter((dep) => !dep.includes("chunk-admin")),
+    },
     rollupOptions: {
       output: {
         manualChunks(id) {
@@ -85,10 +91,13 @@ export default defineConfig({
           if (id.includes("node_modules/i18next") || id.includes("node_modules/react-i18next")) {
             return "vendor-i18n";
           }
-          // Admin panel — only loaded by admin users
-          if (id.includes("/pages/admin/")) {
-            return "chunk-admin";
-          }
+          // Admin panel pages are each lazy-loaded via React.lazy() in
+          // router/config.tsx. Deliberately NOT grouped into one manual
+          // chunk here — with rolldown's bundler, forcing every /pages/admin/
+          // module into a single id-based chunk made that chunk a static
+          // dependency of the main entry (it shipped on every public page).
+          // Letting rolldown auto-split at each dynamic import() boundary
+          // instead keeps admin code out of the public bundle.
           // Blog pages — only loaded on blog routes
           if (id.includes("/pages/blog")) {
             return "chunk-blog";

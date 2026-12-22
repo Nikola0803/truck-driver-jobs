@@ -1,7 +1,7 @@
+import { lazy, Suspense, type ReactNode } from "react";
 import type { RouteObject } from "react-router-dom";
 import AuthGuard from "@/components/feature/AuthGuard";
 import AdminGuard from "@/components/feature/AdminGuard";
-import AdminLayout from "@/pages/admin/components/AdminLayout";
 import NotFound from "../pages/NotFound";
 import Home from "../pages/home/page";
 import JobsList from "../pages/jobs/page";
@@ -13,29 +13,45 @@ import Blog from "../pages/blog/page";
 import BlogPost from "../pages/blog-post/page";
 import ForFleets from "../pages/for-fleets/page";
 import Dashboard from "../pages/dashboard/page";
-import AdminDashboard from "../pages/admin/dashboard/page";
-import AdminDrivers from "../pages/admin/drivers/page";
-import CampaignsList from "../pages/admin/campaigns/page";
-import CampaignDetail from "../pages/admin/campaigns/detail/page";
-import GroupsList from "../pages/admin/groups/page";
-import QueuePage from "../pages/admin/queue/page";
-import AnalyticsPage from "../pages/admin/analytics/page";
-import AnalyticsLive from "../pages/admin/analytics/live";
-import AnalyticsSources from "../pages/admin/analytics/sources";
-import AnalyticsFunnel from "../pages/admin/analytics/funnel";
-import AnalyticsSessions from "../pages/admin/analytics/sessions";
-import AnalyticsRankings from "../pages/admin/analytics/rankings";
-import BlogManager from "../pages/admin/blog/page";
-import SeoPages from "../pages/admin/seo/page";
-import AdminJobs from "../pages/admin/jobs/page";
-import ScraperPage from "../pages/admin/scraper/page";
 import PrivacyPolicy from "../pages/privacy/page";
 import MatchPage from "../pages/match/page";
-import AdminLeads from "../pages/admin/leads/page";
-import AdminUsers from "../pages/admin/users/page";
 import CdlJobsPage from "../pages/cdl-jobs/page";
-import DirectoryManager from "../pages/admin/directory/page";
 import Directory from "../pages/directory/page";
+
+// Admin pages are loaded lazily so their ~600KB bundle never ships to
+// public visitors — only to signed-in admins who actually navigate to /admin.
+const AdminLayout = lazy(() => import("@/pages/admin/components/AdminLayout"));
+const AdminDashboard = lazy(() => import("../pages/admin/dashboard/page"));
+const AdminDrivers = lazy(() => import("../pages/admin/drivers/page"));
+const CampaignsList = lazy(() => import("../pages/admin/campaigns/page"));
+const CampaignDetail = lazy(() => import("../pages/admin/campaigns/detail/page"));
+const GroupsList = lazy(() => import("../pages/admin/groups/page"));
+const QueuePage = lazy(() => import("../pages/admin/queue/page"));
+const AnalyticsPage = lazy(() => import("../pages/admin/analytics/page"));
+const AnalyticsLive = lazy(() => import("../pages/admin/analytics/live"));
+const AnalyticsSources = lazy(() => import("../pages/admin/analytics/sources"));
+const AnalyticsFunnel = lazy(() => import("../pages/admin/analytics/funnel"));
+const AnalyticsSessions = lazy(() => import("../pages/admin/analytics/sessions"));
+const AnalyticsRankings = lazy(() => import("../pages/admin/analytics/rankings"));
+const BlogManager = lazy(() => import("../pages/admin/blog/page"));
+const SeoPages = lazy(() => import("../pages/admin/seo/page"));
+const AdminJobs = lazy(() => import("../pages/admin/jobs/page"));
+const ScraperPage = lazy(() => import("../pages/admin/scraper/page"));
+const AdminLeads = lazy(() => import("../pages/admin/leads/page"));
+const AdminUsers = lazy(() => import("../pages/admin/users/page"));
+const DirectoryManager = lazy(() => import("../pages/admin/directory/page"));
+
+function AdminFallback() {
+  return (
+    <div className="flex min-h-screen items-center justify-center">
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-brand-orange border-t-transparent" />
+    </div>
+  );
+}
+
+function withSuspense(node: ReactNode) {
+  return <Suspense fallback={<AdminFallback />}>{node}</Suspense>;
+}
 
 const routes: RouteObject[] = [
   {
@@ -72,31 +88,31 @@ const routes: RouteObject[] = [
   },
   {
     path: "/admin",
-    element: (
+    element: withSuspense(
       <AdminGuard>
         <AdminLayout />
       </AdminGuard>
     ),
     children: [
-      { index: true, element: <AdminDashboard /> },
-      { path: "drivers", element: <AdminDrivers /> },
-      { path: "campaigns", element: <CampaignsList /> },
-      { path: "campaigns/:id", element: <CampaignDetail /> },
-      { path: "groups", element: <GroupsList /> },
-      { path: "queue", element: <QueuePage /> },
-      { path: "analytics", element: <AnalyticsPage /> },
-      { path: "analytics/live", element: <AnalyticsLive /> },
-      { path: "analytics/sources", element: <AnalyticsSources /> },
-      { path: "analytics/funnel", element: <AnalyticsFunnel /> },
-      { path: "analytics/sessions", element: <AnalyticsSessions /> },
-      { path: "analytics/rankings", element: <AnalyticsRankings /> },
-      { path: "jobs", element: <AdminJobs /> },
-      { path: "blog", element: <BlogManager /> },
-      { path: "directory", element: <DirectoryManager /> },
-      { path: "seo", element: <SeoPages /> },
-      { path: "scraper", element: <ScraperPage /> },
-      { path: "leads", element: <AdminLeads /> },
-      { path: "users", element: <AdminUsers /> },
+      { index: true, element: withSuspense(<AdminDashboard />) },
+      { path: "drivers", element: withSuspense(<AdminDrivers />) },
+      { path: "campaigns", element: withSuspense(<CampaignsList />) },
+      { path: "campaigns/:id", element: withSuspense(<CampaignDetail />) },
+      { path: "groups", element: withSuspense(<GroupsList />) },
+      { path: "queue", element: withSuspense(<QueuePage />) },
+      { path: "analytics", element: withSuspense(<AnalyticsPage />) },
+      { path: "analytics/live", element: withSuspense(<AnalyticsLive />) },
+      { path: "analytics/sources", element: withSuspense(<AnalyticsSources />) },
+      { path: "analytics/funnel", element: withSuspense(<AnalyticsFunnel />) },
+      { path: "analytics/sessions", element: withSuspense(<AnalyticsSessions />) },
+      { path: "analytics/rankings", element: withSuspense(<AnalyticsRankings />) },
+      { path: "jobs", element: withSuspense(<AdminJobs />) },
+      { path: "blog", element: withSuspense(<BlogManager />) },
+      { path: "directory", element: withSuspense(<DirectoryManager />) },
+      { path: "seo", element: withSuspense(<SeoPages />) },
+      { path: "scraper", element: withSuspense(<ScraperPage />) },
+      { path: "leads", element: withSuspense(<AdminLeads />) },
+      { path: "users", element: withSuspense(<AdminUsers />) },
     ],
   },
   {

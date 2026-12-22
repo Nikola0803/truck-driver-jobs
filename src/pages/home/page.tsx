@@ -297,6 +297,10 @@ export default function Home() {
                   src="https://readdy.ai/api/search-image?query=A%20modern%20sleek%20American%20semi%20truck%20driving%20on%20a%20wide%20open%20highway%20during%20bright%20golden%20hour%20warm%20amber%20sunlight%20clean%20minimal%20sky%20with%20soft%20clouds%20professional%20automotive%20photography%20crisp%20sharp%20details%20vibrant%20warm%20color%20palette%20with%20orange%20and%20cream%20tones%20optimistic%20mood%20side%20angle%20view%20high%20resolution%20commercial%20style%20no%20text&width=700&height=500&seq=truck-bright-hero-01&orientation=landscape"
                   alt="Modern semi truck on highway"
                   className="relative z-10 h-[300px] w-full rounded-2xl object-cover md:h-[400px]"
+                  width={700}
+                  height={500}
+                  fetchPriority="high"
+                  loading="eager"
                 />
               </div>
             </div>
@@ -517,6 +521,9 @@ export default function Home() {
                 src="https://readdy.ai/api/search-image?query=A%20large%20black%20American%20semi%20truck%20with%20chrome%20details%20parked%20at%20a%20scenic%20truck%20stop%20at%20golden%20hour%20warm%20amber%20sunlight%20professional%20automotive%20photography%20owner-operator%20style%20truck%20with%20sleeper%20cab%20clean%20background%20high%20resolution%20sharp%20details%20warm%20orange%20and%20cream%20tones&width=600&height=450&seq=owner-op-truck-01&orientation=landscape"
                 alt="Owner-operator semi truck"
                 className="relative z-10 h-[300px] w-full rounded-2xl object-cover md:h-[400px]"
+                width={600}
+                height={450}
+                loading="lazy"
               />
             </div>
           </div>
@@ -617,6 +624,7 @@ export default function Home() {
                         src={post.image_url}
                         alt={post.title}
                         className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                        loading="lazy"
                       />
                     </div>
                   )}

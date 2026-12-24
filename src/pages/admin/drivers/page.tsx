@@ -29,6 +29,8 @@ interface ApplicationRow {
   applicant_name: string | null;
   applicant_email: string | null;
   applicant_phone: string | null;
+  has_cdl: boolean | null;
+  experience: string | null;
 }
 
 const statusStyles: Record<string, string> = {
@@ -414,6 +416,8 @@ export default function AdminDrivers() {
                   const applicantName = app.applicant_name || driver?.full_name || "Unknown";
                   const applicantPhone = app.applicant_phone || driver?.phone || "No phone";
                   const applicantEmail = app.applicant_email;
+                  const applicantCdl = app.has_cdl !== null ? app.has_cdl : driver?.has_cdl;
+                  const applicantExperience = app.experience || driver?.experience;
                   return (
                     <div key={app.id} className="rounded-lg border border-brand-border bg-background-50 p-4">
                       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -429,6 +433,17 @@ export default function AdminDrivers() {
                               {applicantEmail ? <> &middot; {applicantEmail}</> : null}
                               {" "}&middot; Applied {new Date(app.created_at).toLocaleDateString()}
                             </p>
+                            {(applicantCdl !== undefined || applicantExperience) && (
+                              <p className="mt-0.5 text-xs text-foreground-500">
+                                {applicantCdl !== undefined && (
+                                  <span className={applicantCdl ? "font-semibold text-green-600" : "font-semibold text-red-500"}>
+                                    {applicantCdl ? "Has CDL" : "No CDL"}
+                                  </span>
+                                )}
+                                {applicantCdl !== undefined && applicantExperience ? " \u00b7 " : ""}
+                                {applicantExperience}
+                              </p>
+                            )}
                           </div>
                         </div>
                         <div className="flex items-center gap-2">

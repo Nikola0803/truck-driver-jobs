@@ -818,12 +818,14 @@ app.post("/api/quick-apply", async (c) => {
 
   const now = new Date().toISOString();
 
-  // Save to applications table
+  // Save to applications table — persist every field the Quick Apply form
+  // collects (CDL status and experience were previously only sent in the
+  // push notification text and silently dropped from the database).
   try {
     db.prepare(`
-      INSERT INTO applications (job_id, status, applicant_name, applicant_email, applicant_phone, consent_given, created_at)
-      VALUES (?, 'submitted', ?, ?, ?, 1, ?)
-    `).run(jobId ?? null, fullName, email ?? null, phone, now);
+      INSERT INTO applications (job_id, status, applicant_name, applicant_email, applicant_phone, has_cdl, experience, consent_given, created_at)
+      VALUES (?, 'submitted', ?, ?, ?, ?, ?, 1, ?)
+    `).run(jobId ?? null, fullName, email ?? null, phone, hasCdl ? 1 : 0, experience ?? null, now);
   } catch (e) {
     console.error("[QuickApply] DB insert failed:", e);
   }

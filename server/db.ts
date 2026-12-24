@@ -270,6 +270,7 @@ const migrations = [
   `ALTER TABLE applications ADD COLUMN applicant_email TEXT`,
   `ALTER TABLE applications ADD COLUMN applicant_phone TEXT`,
   `ALTER TABLE applications ADD COLUMN consent_given INTEGER DEFAULT 0`,
+  `ALTER TABLE applications ADD COLUMN has_cdl INTEGER`,
   `ALTER TABLE blog_posts ADD COLUMN featured INTEGER DEFAULT 0`,
   `ALTER TABLE blog_posts ADD COLUMN meta_description TEXT`,
   // Profile columns — may be missing in older production databases
@@ -316,6 +317,7 @@ const BOOL_COLS: Record<string, string[]> = {
   profiles: ["has_cdl", "is_admin"],
   content_templates: ["used"],
   service_providers: ["featured"],
+  applications: ["has_cdl", "consent_given"],
 };
 
 export function parseRow(table: string, row: Record<string, any>): Record<string, any> {

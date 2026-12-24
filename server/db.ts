@@ -271,6 +271,15 @@ const migrations = [
   `ALTER TABLE applications ADD COLUMN applicant_phone TEXT`,
   `ALTER TABLE applications ADD COLUMN consent_given INTEGER DEFAULT 0`,
   `ALTER TABLE applications ADD COLUMN has_cdl INTEGER`,
+  // Driver preference fields collected by the Quick Apply form, so a lead's
+  // interests (not just contact info) are captured for prioritizing and
+  // for matching them against other jobs later.
+  `ALTER TABLE applications ADD COLUMN cdl_state TEXT`,
+  `ALTER TABLE applications ADD COLUMN endorsements TEXT`,
+  `ALTER TABLE applications ADD COLUMN preferred_route TEXT`,
+  `ALTER TABLE applications ADD COLUMN preferred_equipment TEXT`,
+  `ALTER TABLE applications ADD COLUMN home_time_preference TEXT`,
+  `ALTER TABLE applications ADD COLUMN min_pay_expectation TEXT`,
   `ALTER TABLE blog_posts ADD COLUMN featured INTEGER DEFAULT 0`,
   `ALTER TABLE blog_posts ADD COLUMN meta_description TEXT`,
   // Profile columns — may be missing in older production databases
@@ -309,6 +318,7 @@ const JSON_COLS: Record<string, string[]> = {
   jobs: ["benefits", "requirements"],
   campaigns: ["benefits", "locations"],
   profiles: [],
+  applications: ["endorsements"],
 };
 
 // Boolean columns stored as 0/1

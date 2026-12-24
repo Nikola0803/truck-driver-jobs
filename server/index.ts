@@ -812,20 +812,36 @@ app.get("/api/admin/analytics/gsc", async (c) => {
 /** POST /api/quick-apply — Quick Apply from job detail page, saves application + notifies admin */
 app.post("/api/quick-apply", async (c) => {
   const body = await c.req.json().catch(() => ({}));
-  const { fullName, email, phone, hasCdl, experience, jobId, jobTitle, jobCompany } = body as any;
+  const {
+    fullName, email, phone, hasCdl, cdlClass, cdlState, endorsements,
+    experience, routeType, equipment, homeTimePreference, minPay,
+    jobId, jobTitle, jobCompany,
+  } = body as any;
 
   if (!fullName || !phone) return c.json({ message: "Name and phone required" }, 400);
 
   const now = new Date().toISOString();
 
   // Save to applications table — persist every field the Quick Apply form
-  // collects (CDL status and experience were previously only sent in the
-  // push notification text and silently dropped from the database).
+  // collects. CDL status and experience used to be sent only in the push
+  // notification text and silently dropped from the database; preference
+  // fields (route/equipment/home time/pay/endorsements) are new.
   try {
     db.prepare(`
-      INSERT INTO applications (job_id, status, applicant_name, applicant_email, applicant_phone, has_cdl, experience, consent_given, created_at)
-      VALUES (?, 'submitted', ?, ?, ?, ?, ?, 1, ?)
-    `).run(jobId ?? null, fullName, email ?? null, phone, hasCdl ? 1 : 0, experience ?? null, now);
+      INSERT INTO applications (
+        job_id, status, applicant_name, applicant_email, applicant_phone,
+        has_cdl, cdl_class, cdl_state, endorsements, experience,
+        preferred_route, preferred_equipment, home_time_preference, min_pay_expectation,
+        consent_given, created_at
+      )
+      VALUES (?, 'submitted', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+    `).run(
+      jobId ?? null, fullName, email ?? null, phone,
+      hasCdl ? 1 : 0, cdlClass ?? null, cdlState ?? null,
+      JSON.stringify(endorsements ?? []), experience ?? null,
+      routeType ?? null, equipment ?? null, homeTimePreference ?? null, minPay ?? null,
+      now,
+    );
   } catch (e) {
     console.error("[QuickApply] DB insert failed:", e);
   }
@@ -833,7 +849,14 @@ app.post("/api/quick-apply", async (c) => {
   // Push notification for quick apply
   notifyAdmin(
     `🚛 Quick Apply: ${jobTitle ?? "CDL Driver"}`,
-    `${fullName} · 📞 ${phone}\n${jobCompany ?? ""} — ${jobTitle ?? ""}\nCDL: ${hasCdl ? "Yes" : "No"} · ${experience ?? ""}`,
+    `${fullName} · 📞 ${phone}\n${jobCompany ?? ""} — ${jobTitle ?? ""}\n` +
+      `CDL: ${hasCdl ? (cdlClass ? `Class ${cdlClass}` : "Yes") : "No"} · ${experience ?? ""}\n` +
+      [
+        routeType ? `Route: ${routeType}` : null,
+        equipment ? `Equipment: ${equipment}` : null,
+        homeTimePreference ? `Home time: ${homeTimePreference}` : null,
+        minPay ? `Min pay: ${minPay}` : null,
+      ].filter(Boolean).join(" · "),
     "max",
     "truck,white_check_mark",
   ).catch(() => {});

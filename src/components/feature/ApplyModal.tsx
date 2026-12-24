@@ -24,11 +24,25 @@ export default function ApplyModal({ jobId, jobTitle = "", jobCompany = "", isOp
     fullName: "",
     email: "",
     phone: "",
-    hasCdl: true,
+    cdlClass: "A" as "A" | "B" | "C" | "none",
     experience: "1-3 years",
+    endorsements: [] as string[],
+    routeType: "",
+    equipment: "",
+    homeTimePreference: "",
+    minPay: "",
     consent: false,
   });
   const [applyErrors, setApplyErrors] = useState<Record<string, string>>({});
+
+  const toggleEndorsement = (value: string) => {
+    setApplyData((prev) => ({
+      ...prev,
+      endorsements: prev.endorsements.includes(value)
+        ? prev.endorsements.filter((v) => v !== value)
+        : [...prev.endorsements, value],
+    }));
+  };
 
   // Sign In form state
   const [signInData, setSignInData] = useState({ email: "", password: "" });
@@ -60,8 +74,14 @@ export default function ApplyModal({ jobId, jobTitle = "", jobCompany = "", isOp
           fullName: applyData.fullName,
           email: applyData.email,
           phone: applyData.phone,
-          hasCdl: applyData.hasCdl,
+          hasCdl: applyData.cdlClass !== "none",
+          cdlClass: applyData.cdlClass !== "none" ? applyData.cdlClass : null,
           experience: applyData.experience,
+          endorsements: applyData.endorsements,
+          routeType: applyData.routeType || null,
+          equipment: applyData.equipment || null,
+          homeTimePreference: applyData.homeTimePreference || null,
+          minPay: applyData.minPay || null,
           jobId: Number(jobId),
           jobTitle,
           jobCompany,
@@ -114,7 +134,11 @@ export default function ApplyModal({ jobId, jobTitle = "", jobCompany = "", isOp
   const handleClose = () => {
     setTab("apply");
     setStep("form");
-    setApplyData({ fullName: "", email: "", phone: "", hasCdl: true, experience: "1-3 years", consent: false });
+    setApplyData({
+      fullName: "", email: "", phone: "", cdlClass: "A", experience: "1-3 years",
+      endorsements: [], routeType: "", equipment: "", homeTimePreference: "", minPay: "",
+      consent: false,
+    });
     setApplyErrors({});
     setSubmitError("");
     setSignInData({ email: "", password: "" });
@@ -130,9 +154,9 @@ export default function ApplyModal({ jobId, jobTitle = "", jobCompany = "", isOp
       <div className="absolute inset-0 bg-black/40 backdrop-blur-sm" onClick={handleClose} />
 
       {/* Modal */}
-      <div className="relative w-full max-w-md overflow-hidden rounded-2xl border border-brand-border bg-brand-surface">
+      <div className="relative flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-brand-border bg-brand-surface">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-brand-border px-6 py-4">
+        <div className="flex shrink-0 items-center justify-between border-b border-brand-border px-6 py-4">
           <div>
             <h2 className="font-heading text-lg font-bold text-brand-text">
               {step === "success" ? "You're All Set!" : tab === "apply" ? "Quick Apply" : "Sign In"}
@@ -151,6 +175,7 @@ export default function ApplyModal({ jobId, jobTitle = "", jobCompany = "", isOp
           </button>
         </div>
 
+        <div className="overflow-y-auto">
         {step === "success" ? (
           <div className="px-6 py-8 text-center">
             <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-brand-orange-light">
@@ -241,16 +266,14 @@ export default function ApplyModal({ jobId, jobTitle = "", jobCompany = "", isOp
                 </div>
 
                 <div className="mb-4">
-                  <label className="mb-1.5 block text-sm font-medium text-brand-text">Do you have a Class A CDL?</label>
-                  <div className="flex gap-3">
-                    <button type="button" onClick={() => setApplyData({ ...applyData, hasCdl: true })}
-                      className={`flex-1 rounded-lg py-2.5 text-sm font-semibold transition-colors ${applyData.hasCdl ? "bg-brand-orange text-white" : "border border-brand-border bg-brand-bg text-brand-text-secondary hover:text-brand-text"}`}>
-                      YES
-                    </button>
-                    <button type="button" onClick={() => setApplyData({ ...applyData, hasCdl: false })}
-                      className={`flex-1 rounded-lg py-2.5 text-sm font-semibold transition-colors ${!applyData.hasCdl ? "bg-brand-orange text-white" : "border border-brand-border bg-brand-bg text-brand-text-secondary hover:text-brand-text"}`}>
-                      NO
-                    </button>
+                  <label className="mb-1.5 block text-sm font-medium text-brand-text">CDL Status</label>
+                  <div className="grid grid-cols-4 gap-2">
+                    {([["A", "Class A"], ["B", "Class B"], ["C", "Class C"], ["none", "No CDL"]] as const).map(([value, label]) => (
+                      <button key={value} type="button" onClick={() => setApplyData({ ...applyData, cdlClass: value })}
+                        className={`rounded-lg py-2.5 text-xs font-semibold transition-colors ${applyData.cdlClass === value ? "bg-brand-orange text-white" : "border border-brand-border bg-brand-bg text-brand-text-secondary hover:text-brand-text"}`}>
+                        {label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
@@ -262,6 +285,65 @@ export default function ApplyModal({ jobId, jobTitle = "", jobCompany = "", isOp
                     <option value="1-3 years">1 - 3 years</option>
                     <option value="3+ years">3+ years</option>
                   </select>
+                </div>
+
+                <div className="mb-4">
+                  <label className="mb-1.5 block text-sm font-medium text-brand-text">Endorsements <span className="font-normal text-brand-text-muted">(optional)</span></label>
+                  <div className="flex flex-wrap gap-2">
+                    {["Hazmat", "Tanker", "Doubles/Triples", "TWIC Card"].map((value) => (
+                      <button key={value} type="button" onClick={() => toggleEndorsement(value)}
+                        className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${applyData.endorsements.includes(value) ? "bg-brand-orange text-white" : "border border-brand-border bg-brand-bg text-brand-text-secondary hover:text-brand-text"}`}>
+                        {value}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mb-4">
+                  <label className="mb-1.5 block text-sm font-medium text-brand-text">Route Preference <span className="font-normal text-brand-text-muted">(optional)</span></label>
+                  <div className="flex flex-wrap gap-2">
+                    {["OTR", "Regional", "Local", "Dedicated"].map((value) => (
+                      <button key={value} type="button" onClick={() => setApplyData({ ...applyData, routeType: applyData.routeType === value ? "" : value })}
+                        className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${applyData.routeType === value ? "bg-brand-orange text-white" : "border border-brand-border bg-brand-bg text-brand-text-secondary hover:text-brand-text"}`}>
+                        {value}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mb-4">
+                  <label className="mb-1.5 block text-sm font-medium text-brand-text">Equipment Preference <span className="font-normal text-brand-text-muted">(optional)</span></label>
+                  <div className="flex flex-wrap gap-2">
+                    {["Dry Van", "Reefer", "Flatbed", "Tanker", "Box Truck"].map((value) => (
+                      <button key={value} type="button" onClick={() => setApplyData({ ...applyData, equipment: applyData.equipment === value ? "" : value })}
+                        className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${applyData.equipment === value ? "bg-brand-orange text-white" : "border border-brand-border bg-brand-bg text-brand-text-secondary hover:text-brand-text"}`}>
+                        {value}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mb-4">
+                  <label className="mb-1.5 block text-sm font-medium text-brand-text">Home Time Preference <span className="font-normal text-brand-text-muted">(optional)</span></label>
+                  <div className="flex flex-wrap gap-2">
+                    {["Home Daily", "Home Weekly", "Home Every 2 Weeks", "OTR is fine"].map((value) => (
+                      <button key={value} type="button" onClick={() => setApplyData({ ...applyData, homeTimePreference: applyData.homeTimePreference === value ? "" : value })}
+                        className={`rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${applyData.homeTimePreference === value ? "bg-brand-orange text-white" : "border border-brand-border bg-brand-bg text-brand-text-secondary hover:text-brand-text"}`}>
+                        {value}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="mb-4">
+                  <label className="mb-1.5 block text-sm font-medium text-brand-text">Minimum Pay Expectation <span className="font-normal text-brand-text-muted">(optional)</span></label>
+                  <input
+                    type="text"
+                    value={applyData.minPay}
+                    onChange={(e) => setApplyData({ ...applyData, minPay: e.target.value })}
+                    placeholder="e.g. $1,200/week or $0.65/mile"
+                    className="w-full rounded-lg border border-brand-border bg-brand-bg px-3 py-2.5 text-sm text-brand-text placeholder-brand-text-muted outline-none transition-colors focus:border-brand-orange"
+                  />
                 </div>
 
                 <div className="mb-5">
@@ -282,7 +364,7 @@ export default function ApplyModal({ jobId, jobTitle = "", jobCompany = "", isOp
                   className="w-full rounded-lg bg-brand-orange py-3.5 text-sm font-bold uppercase tracking-wide text-white transition-colors hover:bg-brand-orange-hover disabled:opacity-50 disabled:cursor-not-allowed">
                   {submitting ? "Submitting..." : "Submit Application"}
                 </button>
-                <p className="mt-3 text-center text-xs text-brand-text-muted">No resume needed. Just Class A CDL required.</p>
+                <p className="mt-3 text-center text-xs text-brand-text-muted">No resume needed. Takes about a minute.</p>
               </form>
             ) : (
               <form onSubmit={handleSignIn} className="px-6 py-5">
@@ -324,6 +406,7 @@ export default function ApplyModal({ jobId, jobTitle = "", jobCompany = "", isOp
             )}
           </>
         )}
+        </div>
       </div>
     </div>
   );

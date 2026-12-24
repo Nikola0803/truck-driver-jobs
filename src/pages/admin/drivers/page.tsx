@@ -30,7 +30,14 @@ interface ApplicationRow {
   applicant_email: string | null;
   applicant_phone: string | null;
   has_cdl: boolean | null;
+  cdl_class: string | null;
+  cdl_state: string | null;
+  endorsements: string[] | null;
   experience: string | null;
+  preferred_route: string | null;
+  preferred_equipment: string | null;
+  home_time_preference: string | null;
+  min_pay_expectation: string | null;
 }
 
 const statusStyles: Record<string, string> = {
@@ -417,7 +424,22 @@ export default function AdminDrivers() {
                   const applicantPhone = app.applicant_phone || driver?.phone || "No phone";
                   const applicantEmail = app.applicant_email;
                   const applicantCdl = app.has_cdl !== null ? app.has_cdl : driver?.has_cdl;
+                  const applicantCdlClass = app.cdl_class || driver?.cdl_state;
                   const applicantExperience = app.experience || driver?.experience;
+                  const applicantEndorsements = app.endorsements && app.endorsements.length > 0 ? app.endorsements : null;
+                  const applicantRoute = app.preferred_route || driver?.preferred_route;
+                  const applicantEquipment = app.preferred_equipment || driver?.preferred_equipment;
+                  const applicantHomeTime = app.home_time_preference || driver?.home_time_preference;
+                  const applicantMinPay = app.min_pay_expectation || driver?.min_pay_expectation;
+                  const infoChips = [
+                    applicantCdl === undefined ? null : applicantCdl ? `CDL ${applicantCdlClass ? `Class ${applicantCdlClass}` : "Yes"}` : "No CDL",
+                    applicantExperience,
+                    ...(applicantEndorsements ?? []),
+                    applicantRoute,
+                    applicantEquipment,
+                    applicantHomeTime,
+                    applicantMinPay ? `Wants ${applicantMinPay}` : null,
+                  ].filter((v): v is string => Boolean(v));
                   return (
                     <div key={app.id} className="rounded-lg border border-brand-border bg-background-50 p-4">
                       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -433,16 +455,14 @@ export default function AdminDrivers() {
                               {applicantEmail ? <> &middot; {applicantEmail}</> : null}
                               {" "}&middot; Applied {new Date(app.created_at).toLocaleDateString()}
                             </p>
-                            {(applicantCdl !== undefined || applicantExperience) && (
-                              <p className="mt-0.5 text-xs text-foreground-500">
-                                {applicantCdl !== undefined && (
-                                  <span className={applicantCdl ? "font-semibold text-green-600" : "font-semibold text-red-500"}>
-                                    {applicantCdl ? "Has CDL" : "No CDL"}
+                            {infoChips.length > 0 && (
+                              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                                {infoChips.map((chip, i) => (
+                                  <span key={i} className={`rounded-full border px-2 py-0.5 text-[11px] font-semibold ${chip.startsWith("No CDL") ? "border-red-200 bg-red-50 text-red-600" : "border-brand-border bg-background-100 text-foreground-600"}`}>
+                                    {chip}
                                   </span>
-                                )}
-                                {applicantCdl !== undefined && applicantExperience ? " \u00b7 " : ""}
-                                {applicantExperience}
-                              </p>
+                                ))}
+                              </div>
                             )}
                           </div>
                         </div>

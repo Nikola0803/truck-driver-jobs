@@ -20,12 +20,15 @@ interface ProfileRow {
 
 interface ApplicationRow {
   id: number;
-  user_id: string;
+  user_id: string | null;
   job_id: number;
   status: string;
   notes: string | null;
   created_at: string;
   updated_at: string;
+  applicant_name: string | null;
+  applicant_email: string | null;
+  applicant_phone: string | null;
 }
 
 const statusStyles: Record<string, string> = {
@@ -245,6 +248,7 @@ export default function AdminDrivers() {
                   {applications.slice(0, 8).map((app) => {
                     const job = getJobById(app.job_id);
                     const driver = profiles.find((p) => p.id === app.user_id);
+                    const applicantName = app.applicant_name || driver?.full_name || "Unknown applicant";
                     return (
                       <div key={app.id} className="rounded-lg border border-brand-border bg-background-50 p-3">
                         <div className="flex items-center justify-between">
@@ -254,7 +258,7 @@ export default function AdminDrivers() {
                           </span>
                         </div>
                         <p className="mt-1 text-xs text-foreground-500">
-                          {driver?.full_name || "Unknown driver"} &middot; {new Date(app.created_at).toLocaleDateString()}
+                          {applicantName} &middot; {new Date(app.created_at).toLocaleDateString()}
                         </p>
                       </div>
                     );
@@ -407,6 +411,9 @@ export default function AdminDrivers() {
                 {filteredApplications.map((app) => {
                   const job = getJobById(app.job_id);
                   const driver = profiles.find((p) => p.id === app.user_id);
+                  const applicantName = app.applicant_name || driver?.full_name || "Unknown";
+                  const applicantPhone = app.applicant_phone || driver?.phone || "No phone";
+                  const applicantEmail = app.applicant_email;
                   return (
                     <div key={app.id} className="rounded-lg border border-brand-border bg-background-50 p-4">
                       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -417,7 +424,10 @@ export default function AdminDrivers() {
                           <div>
                             <p className="text-sm font-bold text-foreground-950">{job?.title || `Job #${app.job_id}`}</p>
                             <p className="text-xs text-foreground-500">
-                              {driver?.full_name || "Unknown"} &middot; {driver?.phone || "No phone"} &middot; Applied {new Date(app.created_at).toLocaleDateString()}
+                              {applicantName} &middot;{" "}
+                              <a href={`tel:${applicantPhone}`} className="font-semibold text-primary-500 hover:underline">{applicantPhone}</a>
+                              {applicantEmail ? <> &middot; {applicantEmail}</> : null}
+                              {" "}&middot; Applied {new Date(app.created_at).toLocaleDateString()}
                             </p>
                           </div>
                         </div>

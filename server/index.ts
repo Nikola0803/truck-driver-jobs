@@ -2485,6 +2485,19 @@ if (existsSync(STATIC_DIR)) {
       );
     }
 
+    // An inactive AGGREGATED listing (scraped from a third-party feed, not a
+    // driving job posted on this site) has no link equity worth preserving —
+    // unlike a real carrier posting that filled, it was never our own content.
+    // Google's soft-404 detector correctly flags a 200+noindex "filled"
+    // page here since there's nothing behind it; telling it 410 Gone instead
+    // resolves that definitively rather than leaving it ambiguous.
+    if (job.is_aggregated && job.status !== "active") {
+      return c.html(
+        setRobots(html.replace(/<title>[^<]*<\/title>/, "<title>Listing No Longer Available | TruckDriverJobs.co</title>"), "noindex,follow"),
+        410
+      );
+    }
+
     const jobSlug = toJobSlug(job.id, job.title ?? "", job.company ?? "");
     const isExpired = job.status !== "active";
     const canonical = `${DOMAIN}/jobs/${jobSlug}`;

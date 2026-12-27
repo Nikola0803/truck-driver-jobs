@@ -256,6 +256,28 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_service_providers_category ON service_providers (category);
   CREATE INDEX IF NOT EXISTS idx_service_providers_status   ON service_providers (status);
+
+  -- A visitor "looking for a service" lead (e.g. "need ELD Support").
+  -- status flow: pending (just submitted, unverified) -> approved (verified
+  -- real, kept as an exclusive lead for the site owner to work first) ->
+  -- unlocked (released, shown anonymized on /directory for other providers)
+  -- or -> rejected (spam/scam).
+  CREATE TABLE IF NOT EXISTS service_requests (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL,
+    email        TEXT,
+    phone        TEXT NOT NULL,
+    category     TEXT NOT NULL,
+    description  TEXT,
+    city         TEXT,
+    state        TEXT,
+    status       TEXT DEFAULT 'pending',
+    admin_notes  TEXT,
+    created_at   TEXT DEFAULT (datetime('now')),
+    updated_at   TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_service_requests_status ON service_requests (status);
 `);
 
 // ── Migrations: add columns that may not exist yet ──────────────────────

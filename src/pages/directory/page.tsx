@@ -37,6 +37,7 @@ export default function Directory() {
   const [activeCategory, setActiveCategory] = useState("All");
   const [openRequests, setOpenRequests] = useState<OpenRequest[]>([]);
   const [showRequestModal, setShowRequestModal] = useState(false);
+  const [search, setSearch] = useState("");
 
   useEffect(() => {
     db.from("service_providers")
@@ -52,7 +53,16 @@ export default function Directory() {
   }, []);
 
   const categories = ["All", ...Array.from(new Set(providers.map((p) => p.category)))];
-  const filtered = activeCategory === "All" ? providers : providers.filter((p) => p.category === activeCategory);
+  const byCategory = activeCategory === "All" ? providers : providers.filter((p) => p.category === activeCategory);
+  const q = search.trim().toLowerCase();
+  const filtered = q
+    ? byCategory.filter((p) =>
+        p.name.toLowerCase().includes(q) ||
+        (p.description ?? "").toLowerCase().includes(q) ||
+        (p.city ?? "").toLowerCase().includes(q) ||
+        (p.state ?? "").toLowerCase().includes(q)
+      )
+    : byCategory;
 
   const grouped = filtered.reduce<Record<string, ServiceProvider[]>>((acc, p) => {
     if (!acc[p.category]) acc[p.category] = [];
@@ -127,6 +137,20 @@ export default function Directory() {
       )}
 
       <div className="mx-auto max-w-6xl px-4 pb-16 md:px-10">
+        {!loading && providers.length > 0 && (
+          <div className="mx-auto mb-6 max-w-md">
+            <div className="relative">
+              <i className="ri-search-line absolute left-3.5 top-1/2 -translate-y-1/2 text-brand-text-muted" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search providers by name, service, or location..."
+                className="w-full rounded-lg border border-brand-border bg-brand-surface py-2.5 pl-10 pr-3 text-sm text-brand-text placeholder-brand-text-muted outline-none transition-colors focus:border-brand-orange"
+              />
+            </div>
+          </div>
+        )}
         {!loading && categories.length > 1 && (
           <div className="mb-8 flex flex-wrap justify-center gap-2">
             {categories.map((cat) => (
@@ -154,6 +178,13 @@ export default function Directory() {
             <h3 className="text-lg font-bold text-brand-text">Directory coming soon</h3>
             <p className="mt-2 text-sm text-brand-text-secondary">
               We're onboarding trucking service providers. Check back soon.
+            </p>
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="rounded-2xl border border-brand-border bg-brand-surface p-10 text-center">
+            <h3 className="text-lg font-bold text-brand-text">No matches</h3>
+            <p className="mt-2 text-sm text-brand-text-secondary">
+              Try a different search term or category.
             </p>
           </div>
         ) : (

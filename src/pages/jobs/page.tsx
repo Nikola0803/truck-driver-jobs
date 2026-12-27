@@ -278,24 +278,25 @@ export default function JobsList() {
       />
       <Navbar />
       <div className="mx-auto max-w-7xl px-4 py-8 md:px-10 md:py-12">
-        {/* Type Switcher */}
-        <div className="mb-6 flex gap-2">
+        {/* Type Switcher — driving jobs are the core product, so its tab stays
+            bigger and bolder; office/support is a secondary, muted option. */}
+        <div className="mb-6 flex items-center gap-3">
           <button
             onClick={() => setJobType("driving")}
-            className={`flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold transition-all ${
+            className={`flex items-center gap-2 rounded-xl px-6 py-3 text-base font-bold transition-all ${
               jobType === "driving"
-                ? "bg-brand-orange text-white shadow-sm"
-                : "border border-brand-border bg-brand-surface text-brand-text hover:border-brand-orange hover:text-brand-orange"
+                ? "bg-brand-orange text-white shadow-md"
+                : "border-2 border-brand-orange bg-brand-orange-light text-brand-orange hover:bg-brand-orange hover:text-white"
             }`}
           >
-            🚛 Driving Jobs
+            🚛 CDL Driving Jobs
           </button>
           <button
             onClick={() => setJobType("office")}
-            className={`flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold transition-all ${
+            className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold transition-all ${
               jobType === "office"
-                ? "bg-brand-orange text-white shadow-sm"
-                : "border border-brand-border bg-brand-surface text-brand-text hover:border-brand-orange hover:text-brand-orange"
+                ? "bg-brand-text text-white"
+                : "border border-brand-border bg-brand-surface text-brand-text-secondary hover:text-brand-text"
             }`}
           >
             💼 Office & Support

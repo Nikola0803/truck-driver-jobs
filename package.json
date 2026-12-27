@@ -12,6 +12,7 @@
     "dev:server": "tsx watch server/index.ts",
     "db:seed": "tsx server/seed.ts",
     "db:seed-directory": "tsx server/seedServiceProviders.ts",
+    "db:recategorize-jobs": "tsx server/recategorizeJobs.ts",
     "build": "vite build",
     "start": "tsx server/index.ts",
     "preview": "vite preview",

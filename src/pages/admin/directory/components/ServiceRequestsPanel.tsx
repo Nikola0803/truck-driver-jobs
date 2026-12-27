@@ -26,6 +26,7 @@ export default function ServiceRequestsPanel() {
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<string>("pending");
+  const [search, setSearch] = useState("");
 
   const load = useCallback(() => {
     setLoading(true);
@@ -42,7 +43,19 @@ export default function ServiceRequestsPanel() {
     load();
   };
 
-  const filtered = filter === "all" ? requests : requests.filter((r) => r.status === filter);
+  const byStatus = filter === "all" ? requests : requests.filter((r) => r.status === filter);
+  const q = search.trim().toLowerCase();
+  const filtered = q
+    ? byStatus.filter((r) =>
+        r.name.toLowerCase().includes(q) ||
+        r.phone.toLowerCase().includes(q) ||
+        (r.email ?? "").toLowerCase().includes(q) ||
+        r.category.toLowerCase().includes(q) ||
+        (r.description ?? "").toLowerCase().includes(q) ||
+        (r.city ?? "").toLowerCase().includes(q) ||
+        (r.state ?? "").toLowerCase().includes(q)
+      )
+    : byStatus;
   const counts = {
     pending: requests.filter((r) => r.status === "pending").length,
     approved: requests.filter((r) => r.status === "approved").length,
@@ -65,6 +78,16 @@ export default function ServiceRequestsPanel() {
         <strong> Approve</strong> keeps it as your own exclusive lead to work first — it stays off the public directory.
         Only <strong>Unlock</strong> releases it (anonymized, no contact info) on /directory for other providers to see.
       </p>
+
+      <div className="mb-4">
+        <input
+          type="text"
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search by name, phone, email, category, or location..."
+          className="w-full rounded-lg border border-brand-border bg-brand-surface px-4 py-2.5 text-sm text-foreground-950 outline-none focus:border-accent-400 sm:w-96"
+        />
+      </div>
 
       <div className="mb-4 flex flex-wrap gap-2">
         {(["pending", "approved", "unlocked", "rejected", "all"] as const).map((s) => (

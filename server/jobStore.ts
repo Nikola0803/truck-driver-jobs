@@ -41,9 +41,19 @@ const findByKey = db.prepare(
   "SELECT id, is_aggregated FROM jobs WHERE dedupe_key = ? ORDER BY is_aggregated ASC, id ASC"
 );
 
-// Category and CDL class are worked out from the title and description on every save.
-export function detectCategory(title: string, description?: string | null): string {
-  const t = (title + " " + (description ?? "")).toLowerCase();
+// Category is worked out from the TITLE only — not the description. A real
+// CDL driving ad's body almost always contains words like "dispatch" ("no
+// forced dispatch"), "safety" ("safety incentive program") or "maintenance"
+// ("24/7 maintenance support"), which used to make the whole post get
+// miscategorized as an office role even though it's clearly a driving job.
+// Real office postings (dispatcher, mechanic, safety manager, ...) always
+// say so in the title, so title-only matching fixes the false positives
+// without losing real office listings.
+export function detectCategory(title: string, _description?: string | null): string {
+  const t = title.toLowerCase();
+  // A driving job title wins outright, even if it also contains an office
+  // word (e.g. "CDL-A Driver / Dispatcher Hybrid").
+  if (/\bdriver|\bcdl\b|owner[\s-]?operator|\btrucker\b|\botr\b/.test(t)) return "CDL Driving";
   if (/dispatch|load planner|freight broker|logistics coordinator|logistics manager|load board|carrier relations/.test(t)) return "Dispatch";
   if (/diesel mechanic|fleet mechanic|fleet technician|lube tech|service tech|preventive maintenance|pm tech|heavy truck tech|trailer mechanic/.test(t)) return "Maintenance";
   if (/eld|electronic log|telematics|fleet tech|onboard computer|qualcomm|omnitracs/.test(t)) return "ELD & Telematics";

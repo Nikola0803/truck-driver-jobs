@@ -293,7 +293,7 @@ const ALLOWED_TABLES = new Set([
   "jobs", "profiles", "saved_jobs", "applications",
   "campaigns", "content_templates", "recruitment_groups",
   "queued_posts", "published_posts", "blog_posts", "analytics_events",
-  "service_providers",
+  "service_providers", "service_requests",
 ]);
 // Tables a signed-in driver may read, limited to their own rows (by this column)
 const OWNER_COLUMN: Record<string, string> = { saved_jobs: "user_id", applications: "user_id", profiles: "id" };
@@ -874,6 +874,46 @@ app.post("/api/quick-apply", async (c) => {
   }).catch(console.error);
 
   return c.json({ ok: true });
+});
+
+/** POST /api/service-requests — public "looking for a service" lead submission.
+ *  Always lands as status='pending' for team review (anti-scam check) before
+ *  it's worked or shown anywhere. The admin push notification is the only
+ *  place the full lead (name/phone/email) appears until our team approves it. */
+app.post("/api/service-requests", async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const { name, phone, email, category, description, city, state } = body as any;
+
+  if (!name || !phone || !category) return c.json({ message: "Name, phone, and category required" }, 400);
+
+  const now = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO service_requests (name, email, phone, category, description, city, state, status, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+  `).run(name, email ?? null, phone, category, description ?? null, city ?? null, state ?? null, now, now);
+
+  notifyAdmin(
+    `🔧 Service Request: ${category}`,
+    `${name} · 📞 ${phone}${email ? ` · ${email}` : ""}\n${[city, state].filter(Boolean).join(", ")}\n${description ?? ""}\n\nPending review in admin → Directory → Requests.`,
+    "max",
+    "mag,bulb",
+  ).catch(() => {});
+
+  return c.json({ ok: true });
+});
+
+/** GET /api/service-requests/public — anonymized feed of requests that passed
+ *  review and were released ("unlocked") to be shown publicly. No contact
+ *  info is ever returned here — only approved, worked leads stay private. */
+app.get("/api/service-requests/public", (c) => {
+  const rows = db.prepare(`
+    SELECT id, category, description, city, state, created_at
+    FROM service_requests
+    WHERE status = 'unlocked'
+    ORDER BY created_at DESC
+    LIMIT 100
+  `).all();
+  return c.json(rows);
 });
 
 /** POST /api/match — score jobs against driver profile, save lead, return matches with AI reasons */

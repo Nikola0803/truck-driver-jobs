@@ -1,8 +1,10 @@
 import { useState, useEffect, useCallback } from "react";
 import { db } from "@/lib/db";
 import ServiceProviderFormModal from "./components/ServiceProviderFormModal";
+import ServiceRequestsPanel from "./components/ServiceRequestsPanel";
 
 export default function DirectoryManager() {
+  const [tab, setTab] = useState<"listings" | "requests">("listings");
   const [providers, setProviders] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -57,21 +59,44 @@ export default function DirectoryManager() {
 
   return (
     <div className="p-6 md:p-8">
-      <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-heading text-2xl font-bold text-foreground-950">Services Directory</h1>
           <p className="mt-1 text-sm text-foreground-600">
-            {providers.length} listings. Trucking-industry service providers (ELD, factoring, insurance, dispatch services, etc.) — not carriers, so no driver leads leak to competitors.
+            {tab === "listings"
+              ? `${providers.length} listings. Trucking-industry service providers (ELD, factoring, insurance, dispatch services, etc.) — not carriers, so no driver leads leak to competitors.`
+              : "Leads from visitors looking for a service. Review, approve, and unlock requests here."}
           </p>
         </div>
+        {tab === "listings" && (
+          <button
+            onClick={handleNew}
+            className="rounded-lg bg-accent-500 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-accent-600 whitespace-nowrap"
+          >
+            + New Listing
+          </button>
+        )}
+      </div>
+
+      <div className="mb-6 flex gap-2 border-b border-brand-border">
         <button
-          onClick={handleNew}
-          className="rounded-lg bg-accent-500 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-accent-600 whitespace-nowrap"
+          onClick={() => setTab("listings")}
+          className={`px-4 py-2.5 text-sm font-bold transition-colors ${tab === "listings" ? "border-b-2 border-accent-500 text-accent-600" : "text-foreground-500 hover:text-foreground-900"}`}
         >
-          + New Listing
+          Listings
+        </button>
+        <button
+          onClick={() => setTab("requests")}
+          className={`px-4 py-2.5 text-sm font-bold transition-colors ${tab === "requests" ? "border-b-2 border-accent-500 text-accent-600" : "text-foreground-500 hover:text-foreground-900"}`}
+        >
+          Requests
         </button>
       </div>
 
+      {tab === "requests" ? (
+        <ServiceRequestsPanel />
+      ) : (
+        <>
       <div className="mb-6">
         <input
           type="text"
@@ -165,6 +190,8 @@ export default function DirectoryManager() {
           onClose={() => { setShowForm(false); setEditingProvider(null); }}
           onSave={() => { setShowForm(false); setEditingProvider(null); loadProviders(); }}
         />
+      )}
+      </>
       )}
     </div>
   );

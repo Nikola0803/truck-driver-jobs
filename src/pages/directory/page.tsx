@@ -4,6 +4,16 @@ import Footer from "@/components/feature/Footer";
 import SeoHead from "@/components/feature/SeoHead";
 import { db } from "@/lib/db";
 import SITE_URL from "@/lib/siteUrl";
+import ServiceRequestModal from "./components/ServiceRequestModal";
+
+interface OpenRequest {
+  id: number;
+  category: string;
+  description: string | null;
+  city: string | null;
+  state: string | null;
+  created_at: string;
+}
 
 interface ServiceProvider {
   id: number;
@@ -25,6 +35,8 @@ export default function Directory() {
   const [providers, setProviders] = useState<ServiceProvider[]>([]);
   const [loading, setLoading] = useState(true);
   const [activeCategory, setActiveCategory] = useState("All");
+  const [openRequests, setOpenRequests] = useState<OpenRequest[]>([]);
+  const [showRequestModal, setShowRequestModal] = useState(false);
 
   useEffect(() => {
     db.from("service_providers")
@@ -36,6 +48,7 @@ export default function Directory() {
         setProviders((data ?? []) as ServiceProvider[]);
         setLoading(false);
       });
+    fetch("/api/service-requests/public").then((r) => r.json()).then(setOpenRequests).catch(() => {});
   }, []);
 
   const categories = ["All", ...Array.from(new Set(providers.map((p) => p.category)))];
@@ -82,8 +95,36 @@ export default function Directory() {
             <span className="font-semibold text-brand-text">service providers only</span>, not trucking
             carriers, so it never routes driver leads to a competing fleet.
           </p>
+          <button
+            onClick={() => setShowRequestModal(true)}
+            className="mt-5 inline-flex items-center gap-2 rounded-lg bg-brand-orange px-6 py-3 text-sm font-bold text-white transition-colors hover:bg-brand-orange-hover"
+          >
+            <i className="ri-add-line" /> Request a Service
+          </button>
         </div>
       </section>
+
+      {openRequests.length > 0 && (
+        <div className="mx-auto max-w-6xl px-4 pb-4 md:px-10">
+          <div className="rounded-2xl border border-brand-border bg-brand-surface p-5">
+            <h2 className="mb-3 font-heading text-lg font-bold text-brand-text">Open Requests</h2>
+            <p className="mb-4 text-xs text-brand-text-secondary">
+              Verified carriers currently looking for a provider. Reach out through TruckDriverJobs.co to connect.
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {openRequests.map((r) => (
+                <div key={r.id} className="rounded-lg border border-brand-border bg-brand-bg p-4">
+                  <p className="text-sm font-bold text-brand-text">{r.category}</p>
+                  {(r.city || r.state) && (
+                    <p className="text-xs text-brand-text-muted">{[r.city, r.state].filter(Boolean).join(", ")}</p>
+                  )}
+                  {r.description && <p className="mt-2 line-clamp-2 text-xs text-brand-text-secondary">{r.description}</p>}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="mx-auto max-w-6xl px-4 pb-16 md:px-10">
         {!loading && categories.length > 1 && (
@@ -169,6 +210,7 @@ export default function Directory() {
       </div>
 
       <Footer />
+      {showRequestModal && <ServiceRequestModal onClose={() => setShowRequestModal(false)} />}
     </div>
   );
 }

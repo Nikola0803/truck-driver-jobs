@@ -7,7 +7,7 @@
 const SESSION_KEY = "tdj_analytics_session";
 const REFERRER_KEY = "tdj_analytics_referrer_sent";
 
-function getSessionId(): string {
+export function getSessionId(): string {
   let id = sessionStorage.getItem(SESSION_KEY);
   if (!id) {
     id = crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`;

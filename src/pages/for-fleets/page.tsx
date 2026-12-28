@@ -4,6 +4,7 @@ import Navbar from "@/components/feature/Navbar";
 import Footer from "@/components/feature/Footer";
 import SeoHead from "@/components/feature/SeoHead";
 import SITE_URL from "@/lib/siteUrl";
+import { getSessionId } from "@/lib/analytics";
 
 const EQUIPMENT_OPTIONS = [
   "Dry Van",
@@ -154,6 +155,7 @@ export default function ForFleets() {
           type: "employer_lead",
           channel: "website",
           site: "tdj",
+          session_id: getSessionId(),
           message: formData.get("notes") || undefined,
         }),
       });

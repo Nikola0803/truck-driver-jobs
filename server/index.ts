@@ -1133,6 +1133,7 @@ app.post("/api/business/contact", async (c) => {
     name, email, phone, company,
     type = "enquiry", channel = "website", message,
     site: rawSite = "tdj",
+    session_id,
   } = body || {};
 
   if (!name || (!email && !phone)) {
@@ -1140,11 +1141,17 @@ app.post("/api/business/contact", async (c) => {
   }
 
   const site = parseSite(rawSite);
+  // Optional: the submitting form's analytics session id (same one used for
+  // /api/track), so this enquiry can be matched up with that session's
+  // browsing history later. Capped as a sanity bound, never trusted blindly.
+  const sessionId = typeof session_id === "string" && session_id.length > 0 && session_id.length <= 128
+    ? session_id
+    : null;
   const now = new Date().toISOString();
   const info = db.prepare(`
-    INSERT INTO business_contacts (name, email, phone, company, type, channel, status, message, site, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?)
-  `).run(name, email ?? null, phone ?? null, company ?? null, type, channel, message ?? null, site, now, now);
+    INSERT INTO business_contacts (name, email, phone, company, type, channel, status, message, site, session_id, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?, ?)
+  `).run(name, email ?? null, phone ?? null, company ?? null, type, channel, message ?? null, site, sessionId, now, now);
 
   notifyAdmin(
     `📬 New ${site} enquiry: ${name}`,
@@ -1154,6 +1161,40 @@ app.post("/api/business/contact", async (c) => {
   ).catch(() => {});
 
   return c.json({ ok: true, id: info.lastInsertRowid });
+});
+
+/**
+ * GET /api/admin/business/contacts/:id/visits — admin-only. The analytics
+ * session history for the browser session that submitted this enquiry (if
+ * any — manually-added contacts, and enquiries submitted before this column
+ * existed, have none), plus the campaign tags from that session's first
+ * recorded event. Lets the admin see what a specific lead actually browsed,
+ * not just the form they filled in.
+ */
+app.get("/api/admin/business/contacts/:id/visits", (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const id = parseInt(c.req.param("id"), 10);
+  if (!Number.isFinite(id)) return c.json({ message: "Invalid id" }, 400);
+
+  const contact = db.prepare(`SELECT session_id FROM business_contacts WHERE id = ?`).get(id) as { session_id: string | null } | undefined;
+  if (!contact || !contact.session_id) {
+    return c.json({ sessionId: null, firstVisit: null, events: [] });
+  }
+
+  const events = db.prepare(
+    `SELECT event_type, path, referrer_domain, utm_source, utm_medium, utm_campaign, created_at
+     FROM analytics_events
+     WHERE session_id = ?
+     ORDER BY created_at ASC
+     LIMIT 200`
+  ).all(contact.session_id) as any[];
+
+  return c.json({
+    sessionId: contact.session_id,
+    firstVisit: events[0] ?? null,
+    events,
+  });
 });
 
 /** POST /api/match — score jobs against driver profile, save lead, return matches with AI reasons */

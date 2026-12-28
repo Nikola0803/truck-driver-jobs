@@ -380,6 +380,12 @@ const migrations = [
   // more than one site reports into this admin. Every existing + default row
   // is 'tdj'.
   `ALTER TABLE analytics_events ADD COLUMN site TEXT DEFAULT 'tdj'`,
+  // Links a submitted enquiry back to the analytics_events rows from the same
+  // browser session (src/lib/analytics.ts's sessionStorage-based session id,
+  // sent by the submitting form), so the admin can show what a specific lead
+  // actually browsed — not just the form they filled in. Null for contacts
+  // added manually in the admin, or submitted before this column existed.
+  `ALTER TABLE business_contacts ADD COLUMN session_id TEXT`,
 ];
 
 for (const sql of migrations) {
@@ -396,6 +402,8 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_jobs_scraped_at ON jobs (scraped_at);
   CREATE INDEX IF NOT EXISTS idx_analytics_country ON analytics_events (country);
   CREATE INDEX IF NOT EXISTS idx_analytics_site ON analytics_events (site);
+  CREATE INDEX IF NOT EXISTS idx_business_contacts_session_id ON business_contacts (session_id);
+  CREATE INDEX IF NOT EXISTS idx_analytics_session_id ON analytics_events (session_id);
 `);
 
 // ── JSON field helpers ───────────────────────────────────────────────────

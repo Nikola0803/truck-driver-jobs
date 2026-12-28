@@ -328,7 +328,7 @@ export default function AnalyticsPage() {
         />
         <Panel
           title="Top Pages"
-          tabs={[{ label: "All Pages", key: "all" }, { label: "Job Pages", key: "jobs" }]}
+          tabs={activeSite === "tdj" ? [{ label: "All Pages", key: "all" }, { label: "Job Pages", key: "jobs" }] : undefined}
           activeTab={pageTab}
           onTab={(k) => setPageTab(k as PageTab)}
           rows={pageRows}
@@ -338,6 +338,8 @@ export default function AnalyticsPage() {
         />
       </div>
 
+      {activeSite === "tdj" && (
+      <>
         <div className="rounded-xl border border-brand-border bg-brand-surface p-5">
           <h3 className="mb-3 font-heading text-sm font-bold text-brand-text">Active Jobs by Category</h3>
           {!site || site.categoryStats.length === 0 ? (
@@ -409,6 +411,8 @@ export default function AnalyticsPage() {
             </ResponsiveContainer>
           )}
         </div>
+      </>
+      )}
 
       {/* Google Search Console */}
       <div className="mb-6 rounded-xl border border-brand-border bg-brand-surface p-6">

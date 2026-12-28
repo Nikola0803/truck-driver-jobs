@@ -367,6 +367,13 @@ const migrations = [
   `ALTER TABLE profiles ADD COLUMN min_pay_expectation TEXT`,
   `ALTER TABLE jobs ADD COLUMN category TEXT`,
   `ALTER TABLE jobs ADD COLUMN cdl_class TEXT`,
+  // Visitor geography for the analytics Map tab. Looked up locally from the
+  // request IP via geoip-lite (no outbound call, no third-party service) and
+  // written once at ingest time in /api/track — the raw IP itself is never
+  // stored.
+  `ALTER TABLE analytics_events ADD COLUMN country TEXT`,
+  `ALTER TABLE analytics_events ADD COLUMN region TEXT`,
+  `ALTER TABLE analytics_events ADD COLUMN city TEXT`,
 ];
 
 for (const sql of migrations) {
@@ -381,6 +388,7 @@ for (const sql of migrations) {
 db.exec(`
   CREATE INDEX IF NOT EXISTS idx_jobs_dedupe_key ON jobs (dedupe_key);
   CREATE INDEX IF NOT EXISTS idx_jobs_scraped_at ON jobs (scraped_at);
+  CREATE INDEX IF NOT EXISTS idx_analytics_country ON analytics_events (country);
 `);
 
 // ── JSON field helpers ───────────────────────────────────────────────────

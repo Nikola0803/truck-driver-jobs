@@ -34,6 +34,7 @@ const AnalyticsFunnel = lazy(() => import("../pages/admin/analytics/funnel"));
 const AnalyticsSessions = lazy(() => import("../pages/admin/analytics/sessions"));
 const AnalyticsRankings = lazy(() => import("../pages/admin/analytics/rankings"));
 const AnalyticsGoals = lazy(() => import("../pages/admin/analytics/goals"));
+const AnalyticsMap = lazy(() => import("../pages/admin/analytics/map"));
 const BlogManager = lazy(() => import("../pages/admin/blog/page"));
 const SeoPages = lazy(() => import("../pages/admin/seo/page"));
 const AdminJobs = lazy(() => import("../pages/admin/jobs/page"));
@@ -110,6 +111,7 @@ const routes: RouteObject[] = [
       { path: "analytics/sessions", element: withSuspense(<AnalyticsSessions />) },
       { path: "analytics/rankings", element: withSuspense(<AnalyticsRankings />) },
       { path: "analytics/goals", element: withSuspense(<AnalyticsGoals />) },
+      { path: "analytics/map", element: withSuspense(<AnalyticsMap />) },
       { path: "jobs", element: withSuspense(<AdminJobs />) },
       { path: "blog", element: withSuspense(<BlogManager />) },
       { path: "directory", element: withSuspense(<DirectoryManager />) },

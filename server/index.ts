@@ -6,6 +6,7 @@ import { cors } from "hono/cors";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import bcrypt from "bcryptjs";
+import geoip from "geoip-lite";
 import { randomUUID } from "node:crypto";
 import { db, parseRow, stringifyRow, FK_MAP } from "./db.js";
 import { signToken, verifyToken, extractToken } from "./auth.js";
@@ -500,12 +501,32 @@ app.post("/api/track", async (c) => {
 
   const user_agent = c.req.header("user-agent") ?? null;
 
+  // Geo is looked up locally (geoip-lite ships its own offline database —
+  // no outbound call, no third-party service sees visitor IPs) and only the
+  // resolved country/region/city are persisted; the IP itself is never
+  // stored. nginx sets X-Real-IP in production; X-Forwarded-For is a
+  // fallback for other setups. Neither is present in local dev, so geo is
+  // just null there.
+  const clientIp = c.req.header("x-real-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
+  let country: string | null = null, region: string | null = null, city: string | null = null;
+  if (clientIp) {
+    try {
+      const geo = geoip.lookup(clientIp);
+      if (geo) {
+        country = geo.country ?? null;
+        region = geo.region ?? null;
+        city = geo.city ?? null;
+      }
+    } catch { /* bad/unparseable IP — leave geo null */ }
+  }
+
   db.prepare(
-    `INSERT INTO analytics_events (event_type, session_id, path, referrer, referrer_domain, utm_source, utm_medium, utm_campaign, user_agent, metadata)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO analytics_events (event_type, session_id, path, referrer, referrer_domain, utm_source, utm_medium, utm_campaign, user_agent, metadata, country, region, city)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     event_type, session_id, path, referrer, referrer_domain,
-    utm_source, utm_medium, utm_campaign, user_agent, JSON.stringify(metadata ?? {})
+    utm_source, utm_medium, utm_campaign, user_agent, JSON.stringify(metadata ?? {}),
+    country, region, city
   );
 
   return c.json({ ok: true });
@@ -757,6 +778,46 @@ app.get("/api/admin/analytics/goals", (c) => {
   ).all();
 
   return c.json({ totals: totalsRow, rows });
+});
+
+/**
+ * GET /api/admin/analytics/map — visitor geography by country, plus a
+ * per-country city breakdown. Built from the country/region/city columns
+ * populated at ingest time (see /api/track) via a local geoip-lite lookup —
+ * no outbound calls, no visitor IPs ever leave the server or get stored.
+ */
+app.get("/api/admin/analytics/map", (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const daysParam = parseInt(c.req.query("days") ?? "30", 10);
+  const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
+  const since = `datetime('now', '-${days} days')`;
+
+  const countries = db.prepare(
+    `SELECT country as key,
+            COUNT(DISTINCT session_id) as visitors,
+            COUNT(*) as visits
+     FROM analytics_events
+     WHERE created_at >= ${since} AND country IS NOT NULL AND country != ''
+     GROUP BY country ORDER BY visitors DESC LIMIT 50`
+  ).all();
+
+  const cities = db.prepare(
+    `SELECT country, city,
+            COUNT(DISTINCT session_id) as visitors,
+            COUNT(*) as visits
+     FROM analytics_events
+     WHERE created_at >= ${since} AND city IS NOT NULL AND city != ''
+     GROUP BY country, city ORDER BY visitors DESC LIMIT 100`
+  ).all();
+
+  const unknownRow = db.prepare(
+    `SELECT COUNT(DISTINCT session_id) as visitors
+     FROM analytics_events
+     WHERE created_at >= ${since} AND (country IS NULL OR country = '')`
+  ).get() as { visitors: number };
+
+  return c.json({ countries, cities, unknownVisitors: unknownRow.visitors ?? 0 });
 });
 
 /** GET /api/admin/analytics/sessions — paginated session list */

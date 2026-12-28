@@ -1,6 +1,79 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
 import { db } from "@/lib/db";
+import { SITE_LABELS, SITE_DOMAINS, useActiveSite, type ActiveSite } from "@/hooks/useActiveSite";
+
+interface SiteSummary {
+  visitors: number;
+  pageviews: number;
+  leads: number;
+}
+
+function BothSitesOverview() {
+  const { setSite } = useActiveSite();
+  const [summaries, setSummaries] = useState<Record<ActiveSite, SiteSummary | null>>({ tdj: null, eld: null });
+
+  useEffect(() => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("tdj_token") : null;
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    (["tdj", "eld"] as ActiveSite[]).forEach((site) => {
+      fetch(`/api/admin/analytics/site?days=30&site=${site}`, { headers })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!d) return;
+          setSummaries((prev) => ({ ...prev, [site]: { visitors: d.visitors ?? 0, pageviews: d.pageviews ?? 0, leads: d.totalLeads ?? 0 } }));
+        })
+        .catch(() => {});
+    });
+  }, []);
+
+  return (
+    <div className="mb-8">
+      <div className="mb-3 flex items-center justify-between">
+        <h2 className="font-heading text-sm font-bold uppercase tracking-wider text-brand-text-muted">Both Sites · Last 30 Days</h2>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        {(["tdj", "eld"] as ActiveSite[]).map((site) => {
+          const s = summaries[site];
+          return (
+            <Link
+              key={site}
+              to="/admin/analytics"
+              onClick={() => setSite(site)}
+              className="rounded-xl border-2 border-brand-border bg-brand-surface p-5 transition-colors hover:border-brand-orange"
+            >
+              <div className="mb-3 flex items-center justify-between">
+                <div>
+                  <p className="font-heading text-base font-bold text-brand-text">{SITE_LABELS[site]}</p>
+                  <p className="text-xs text-brand-text-muted">{SITE_DOMAINS[site]}</p>
+                </div>
+                <i className="ri-arrow-right-up-line text-lg text-brand-orange" />
+              </div>
+              {s === null ? (
+                <div className="h-14 animate-pulse rounded-lg bg-brand-bg" />
+              ) : (
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div>
+                    <p className="font-heading text-xl font-bold text-brand-text">{s.visitors.toLocaleString()}</p>
+                    <p className="text-[10px] uppercase tracking-wide text-brand-text-muted">Visitors</p>
+                  </div>
+                  <div>
+                    <p className="font-heading text-xl font-bold text-brand-text">{s.pageviews.toLocaleString()}</p>
+                    <p className="text-[10px] uppercase tracking-wide text-brand-text-muted">Page Views</p>
+                  </div>
+                  <div>
+                    <p className="font-heading text-xl font-bold text-brand-text">{s.leads.toLocaleString()}</p>
+                    <p className="text-[10px] uppercase tracking-wide text-brand-text-muted">Leads</p>
+                  </div>
+                </div>
+              )}
+            </Link>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 export default function AdminDashboard() {
   const [stats, setStats] = useState({ campaigns: 0, activeCampaigns: 0, groups: 0, queued: 0, drivers: 0, apps: 0, pendingApps: 0 });
@@ -49,9 +122,11 @@ export default function AdminDashboard() {
 
   return (
     <div className="p-6 md:p-8">
+      <BothSitesOverview />
+
       {/* Header */}
       <div className="mb-8">
-        <h1 className="font-heading text-2xl font-bold text-foreground-950">Recruitment CRM</h1>
+        <h1 className="font-heading text-2xl font-bold text-foreground-950">Recruitment CRM · TruckDriverJobs</h1>
         <p className="mt-1 text-sm text-foreground-600">One click → distribute a recruiting campaign everywhere.</p>
       </div>
 

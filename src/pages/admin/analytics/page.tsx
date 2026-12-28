@@ -2,7 +2,7 @@ import { useEffect, useState, useCallback } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import AnalyticsTabs from "./AnalyticsTabs";
 import {
-  AreaChart, Area, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
+  AreaChart, Area, BarChart, Bar, Line, ComposedChart, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Legend,
 } from "recharts";
 import { db } from "@/lib/db";
@@ -24,6 +24,11 @@ interface SiteAnalytics {
   categoryStats: { category: string; count: number }[];
   cdlClassStats: { cdl_class: string; count: number }[];
   leadCdlStats: { cdl_class: string; count: number }[];
+  prevPageviews: number;
+  prevVisitors: number;
+  prevTotalLeads: number;
+  prevByDay: { offset: number; pageviews: number; visitors: number }[];
+  prevLeadsByDay: { offset: number; leads: number }[];
 }
 
 interface PlatformStats {
@@ -128,7 +133,6 @@ export default function AnalyticsPage() {
   const { site: activeSite } = useActiveSite();
   const [searchParams, setSearchParams] = useSearchParams();
   const days = parseInt(searchParams.get("days") ?? "30", 10);
-  const setDays = (d: number) => setSearchParams((prev) => { const n = new URLSearchParams(prev); n.set("days", String(d)); return n; });
   const [site, setSite] = useState<SiteAnalytics | null>(null);
   const [siteLoading, setSiteLoading] = useState(true);
   const [platform, setPlatform] = useState<PlatformStats>({ totalJobs: 0, activeJobs: 0, totalLeads: 0, leadsLast30: 0, leadsLast7: 0 });
@@ -180,17 +184,35 @@ export default function AnalyticsPage() {
     loadPlatform();
   }, []);
 
-  // Merge byDay + leadsByDay into unified chart data
+  const [compare, setCompare] = useState(false);
+
+  // Build one row per day-offset (0..days-1, today last) so the chart has no
+  // gaps for quiet days, and so the previous-period line (which only has
+  // offsets, not calendar dates) lines up positionally under each column.
   const chartData = (() => {
     if (!site) return [];
-    const leadMap = new Map<string, number>();
-    for (const l of site.leadsByDay) leadMap.set(l.day, l.leads);
-    return site.byDay.map((d) => ({
-      day: d.day.slice(5), // MM-DD
-      visitors: d.visitors,
-      pageviews: d.pageviews,
-      leads: leadMap.get(d.day) ?? 0,
-    }));
+    const byDay = new Map(site.byDay.map((d) => [d.day, d]));
+    const leadsByDay = new Map(site.leadsByDay.map((d) => [d.day, d.leads]));
+    const prevByOffset = new Map(site.prevByDay.map((d) => [d.offset, d]));
+    const prevLeadsByOffset = new Map(site.prevLeadsByDay.map((d) => [d.offset, d.leads]));
+    const rows = [];
+    for (let i = 0; i < site.days; i++) {
+      const date = new Date();
+      date.setDate(date.getDate() - (site.days - 1 - i));
+      const key = date.toISOString().slice(0, 10);
+      const today = byDay.get(key);
+      const prev = prevByOffset.get(i);
+      rows.push({
+        day: key.slice(5), // MM-DD
+        visitors: today?.visitors ?? 0,
+        pageviews: today?.pageviews ?? 0,
+        leads: leadsByDay.get(key) ?? 0,
+        prevVisitors: prev?.visitors ?? 0,
+        prevPageviews: prev?.pageviews ?? 0,
+        prevLeads: prevLeadsByOffset.get(i) ?? 0,
+      });
+    }
+    return rows;
   })();
 
   const sourceRows = sourceTab === "referrer"
@@ -230,6 +252,94 @@ export default function AnalyticsPage() {
 
       <AnalyticsTabs />
 
+      {/* Stat cards */}
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <StatCard label="Unique Visitors" value={(site?.visitors ?? 0).toLocaleString()} icon="ri-user-line"
+          delta={site ? <Delta now={site.visitors} prev={site.prevVisitors} /> : null} />
+        <StatCard label="Page Views" value={(site?.pageviews ?? 0).toLocaleString()} icon="ri-eye-line"
+          delta={site ? <Delta now={site.pageviews} prev={site.prevPageviews} /> : null} />
+        <StatCard label="New Leads" value={(site?.totalLeads ?? 0).toLocaleString()} icon="ri-user-add-line"
+          delta={site ? <Delta now={site.totalLeads} prev={site.prevTotalLeads} /> : null} />
+        <StatCard label="Direct Visits" value={(site?.directVisits ?? 0).toLocaleString()} sub="No referrer or campaign" icon="ri-link" />
+      </div>
+
+      {/* Main trend chart */}
+      <div className="mb-6 rounded-xl border border-brand-border bg-brand-surface p-5">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex gap-1">
+            {METRIC_OPTS.map((m) => (
+              <button key={m.key} onClick={() => setChartMetric(m.key)}
+                className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  chartMetric === m.key ? "bg-brand-orange text-white" : "text-brand-text-muted hover:text-brand-text"
+                }`}>
+                {m.label}
+              </button>
+            ))}
+          </div>
+          <label className="flex items-center gap-1.5 text-xs font-medium text-brand-text-muted">
+            <input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} />
+            Compare to previous period
+          </label>
+        </div>
+        {siteLoading ? (
+          <div className="flex h-[260px] items-center justify-center text-sm text-brand-text-muted">Loading…</div>
+        ) : !site || site.pageviews === 0 ? (
+          <div className="flex h-[260px] flex-col items-center justify-center text-center">
+            <i className="ri-bar-chart-line text-3xl text-brand-text-muted" />
+            <p className="mt-2 text-sm font-semibold text-brand-text">No traffic data yet</p>
+            <p className="mt-1 max-w-xs text-xs text-brand-text-muted">
+              Once {SITE_DOMAINS[activeSite]} gets visits, this chart fills in automatically.
+            </p>
+          </div>
+        ) : (
+          <ResponsiveContainer width="100%" height={260}>
+            <ComposedChart data={chartData} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
+              <defs>
+                <linearGradient id="mainMetricFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={activeMetric.color} stopOpacity={0.25} />
+                  <stop offset="100%" stopColor={activeMetric.color} stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" vertical={false} />
+              <XAxis dataKey="day" tick={{ fontSize: 11, fill: "#9ca3af" }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fontSize: 11, fill: "#9ca3af" }} axisLine={false} tickLine={false} width={36} allowDecimals={false} />
+              <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid #e5e7eb" }} />
+              <Area type="monotone" dataKey={chartMetric} name={activeMetric.label}
+                stroke={activeMetric.color} strokeWidth={2} fill="url(#mainMetricFill)" />
+              {compare && (
+                <Line type="monotone" dataKey={`prev${chartMetric[0].toUpperCase()}${chartMetric.slice(1)}`}
+                  name="Previous period" stroke="#9ca3af" strokeWidth={2} strokeDasharray="4 3" dot={false} />
+              )}
+            </ComposedChart>
+          </ResponsiveContainer>
+        )}
+      </div>
+
+      {/* Sources + Pages breakdown */}
+      <div className="mb-6 grid gap-4 lg:grid-cols-2">
+        <Panel
+          title="Traffic Sources"
+          tabs={[{ label: "Referrers", key: "referrer" }, { label: "UTM Source", key: "utm" }]}
+          activeTab={sourceTab}
+          onTab={(k) => setSourceTab(k as SourceTab)}
+          rows={sourceRows}
+          total={site?.pageviews ?? 0}
+          empty="No referral or campaign traffic yet."
+        />
+        <Panel
+          title="Top Pages"
+          tabs={activeSite === "tdj" ? [{ label: "All Pages", key: "all" }, { label: "Job Pages", key: "jobs" }] : undefined}
+          activeTab={pageTab}
+          onTab={(k) => setPageTab(k as PageTab)}
+          rows={pageRows}
+          total={site?.pageviews ?? 0}
+          extraLabel="Views"
+          empty="No page views yet."
+        />
+      </div>
+
+      {activeSite === "tdj" && (
+      <>
         <div className="rounded-xl border border-brand-border bg-brand-surface p-5">
           <h3 className="mb-3 font-heading text-sm font-bold text-brand-text">Active Jobs by Category</h3>
           {!site || site.categoryStats.length === 0 ? (
@@ -301,6 +411,8 @@ export default function AnalyticsPage() {
             </ResponsiveContainer>
           )}
         </div>
+      </>
+      )}
 
       {/* Google Search Console */}
       <div className="mb-6 rounded-xl border border-brand-border bg-brand-surface p-6">

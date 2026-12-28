@@ -556,6 +556,11 @@ app.get("/api/admin/analytics/site", (c) => {
   const daysParam = parseInt(c.req.query("days") ?? "30", 10);
   const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
   const since = `datetime('now', '-${days} days')`;
+  // The immediately preceding period of equal length, for the "vs last
+  // period" deltas on the stat cards — e.g. days=30 compares to the 30 days
+  // before that.
+  const prevSince = `datetime('now', '-${days * 2} days')`;
+  const prevUntil = since;
   const site = parseSite(c.req.query("site"));
 
   const totals = db.prepare(
@@ -566,6 +571,14 @@ app.get("/api/admin/analytics/site", (c) => {
      WHERE event_type = 'pageview' AND created_at >= ${since} AND site = ?`
   ).get(site) as { pageviews: number; visitors: number };
 
+  const prevTotals = db.prepare(
+    `SELECT
+       COUNT(*) as pageviews,
+       COUNT(DISTINCT session_id) as visitors
+     FROM analytics_events
+     WHERE event_type = 'pageview' AND created_at >= ${prevSince} AND created_at < ${prevUntil} AND site = ?`
+  ).get(site) as { pageviews: number; visitors: number };
+
   const byDay = db.prepare(
     `SELECT date(created_at) as day,
             COUNT(*) as pageviews,
@@ -573,6 +586,19 @@ app.get("/api/admin/analytics/site", (c) => {
      FROM analytics_events
      WHERE event_type = 'pageview' AND created_at >= ${since} AND site = ?
      GROUP BY day ORDER BY day ASC`
+  ).all(site);
+
+  // Same shape as byDay but for the prior period, indexed by day-offset
+  // (0 = first day of that period) rather than calendar date, so the chart
+  // can line it up day-for-day against the current period regardless of
+  // which actual dates each one falls on.
+  const prevByDay = db.prepare(
+    `SELECT CAST(julianday(date(created_at)) - julianday(date(${prevSince})) AS INTEGER) as offset,
+            COUNT(*) as pageviews,
+            COUNT(DISTINCT session_id) as visitors
+     FROM analytics_events
+     WHERE event_type = 'pageview' AND created_at >= ${prevSince} AND created_at < ${prevUntil} AND site = ?
+     GROUP BY offset ORDER BY offset ASC`
   ).all(site);
 
   const topPages = db.prepare(
@@ -627,9 +653,26 @@ app.get("/api/admin/analytics/site", (c) => {
          GROUP BY day ORDER BY day ASC`
       ).all(site);
 
+  // Prior period, offset-indexed like prevByDay above.
+  const prevLeadsByDay = site === "tdj"
+    ? db.prepare(
+        `SELECT CAST(julianday(date(created_at)) - julianday(date(${prevSince})) AS INTEGER) as offset, COUNT(*) as leads
+         FROM leads WHERE created_at >= ${prevSince} AND created_at < ${prevUntil}
+         GROUP BY offset ORDER BY offset ASC`
+      ).all()
+    : db.prepare(
+        `SELECT CAST(julianday(date(created_at)) - julianday(date(${prevSince})) AS INTEGER) as offset, COUNT(*) as leads
+         FROM business_contacts WHERE created_at >= ${prevSince} AND created_at < ${prevUntil} AND site = ?
+         GROUP BY offset ORDER BY offset ASC`
+      ).all(site);
+
   const leadTotals = site === "tdj"
     ? (db.prepare(`SELECT COUNT(*) as total FROM leads WHERE created_at >= ${since}`).get() as { total: number })
     : (db.prepare(`SELECT COUNT(*) as total FROM business_contacts WHERE created_at >= ${since} AND site = ?`).get(site) as { total: number });
+
+  const prevLeadTotals = site === "tdj"
+    ? (db.prepare(`SELECT COUNT(*) as total FROM leads WHERE created_at >= ${prevSince} AND created_at < ${prevUntil}`).get() as { total: number })
+    : (db.prepare(`SELECT COUNT(*) as total FROM business_contacts WHERE created_at >= ${prevSince} AND created_at < ${prevUntil} AND site = ?`).get(site) as { total: number });
 
   const jobViewsByPath = site === "tdj"
     ? db.prepare(
@@ -677,6 +720,11 @@ app.get("/api/admin/analytics/site", (c) => {
     categoryStats,
     cdlClassStats,
     leadCdlStats,
+    prevPageviews: prevTotals.pageviews ?? 0,
+    prevVisitors: prevTotals.visitors ?? 0,
+    prevTotalLeads: prevLeadTotals.total ?? 0,
+    prevByDay,
+    prevLeadsByDay,
   });
 });
 
@@ -3191,6 +3239,20 @@ if (existsSync(STATIC_DIR)) {
       jsonLd,
       bodyContent,
     }));
+  });
+
+  // index.html itself must never be cached: it's the only thing that
+  // references the current build's content-hashed JS/CSS filenames, so a
+  // stale cached copy keeps serving a deploy's OLD bundle indefinitely (this
+  // is why the admin can look unchanged after a deploy even though the
+  // server is running the new build). The hashed asset files under dist/
+  // that serveStatic serves below are safe to cache hard — their filename
+  // changes whenever their content does — so this only touches HTML.
+  app.use("/*", async (c, next) => {
+    await next();
+    if (c.res.headers.get("content-type")?.includes("text/html")) {
+      c.header("Cache-Control", "no-cache, must-revalidate");
+    }
   });
 
   app.use("/*", serveStatic({ root: "./dist" }));

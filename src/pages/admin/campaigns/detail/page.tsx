@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { db } from "@/lib/db";
 import TemplateFormModal from "./components/TemplateFormModal";
+import ScheduleTemplateModal from "./components/ScheduleTemplateModal";
 
 // ── AI Generation helpers ────────────────────────────────────
 async function callGenerateContent(campaign: any, count: number): Promise<string[]> {
@@ -59,6 +60,7 @@ export default function CampaignDetail() {
   const [activeTab, setActiveTab] = useState<"templates" | "queue">("templates");
   const [showTemplateForm, setShowTemplateForm] = useState(false);
   const [editingTemplate, setEditingTemplate] = useState<any>(null);
+  const [schedulingTemplate, setSchedulingTemplate] = useState<any>(null);
   const [generating, setGenerating] = useState(false);
   const [genError, setGenError] = useState("");
   const [genCount, setGenCount] = useState(3);
@@ -106,6 +108,12 @@ export default function CampaignDetail() {
   const handleFormSave = () => {
     setShowTemplateForm(false);
     setEditingTemplate(null);
+    loadEverything();
+  };
+
+  const handleScheduled = () => {
+    setSchedulingTemplate(null);
+    setActiveTab("queue");
     loadEverything();
   };
 
@@ -362,6 +370,13 @@ export default function CampaignDetail() {
                           </div>
                           <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
                             <button
+                              onClick={() => setSchedulingTemplate(t)}
+                              className="rounded-md border border-brand-border px-2 py-1 text-[10px] font-semibold text-foreground-600 transition-colors hover:border-primary-400 hover:text-primary-500"
+                              title="Schedule to queue"
+                            >
+                              <i className="ri-calendar-schedule-line" />
+                            </button>
+                            <button
                               onClick={() => handleEditTemplate(t)}
                               className="rounded-md border border-brand-border px-2 py-1 text-[10px] font-semibold text-foreground-600 transition-colors hover:border-primary-400 hover:text-primary-500"
                             >
@@ -440,6 +455,16 @@ export default function CampaignDetail() {
           campaignId={id!}
           onClose={() => { setShowTemplateForm(false); setEditingTemplate(null); }}
           onSave={handleFormSave}
+        />
+      )}
+
+      {/* Schedule to Queue Modal */}
+      {schedulingTemplate && (
+        <ScheduleTemplateModal
+          template={schedulingTemplate}
+          campaignId={id!}
+          onClose={() => setSchedulingTemplate(null)}
+          onScheduled={handleScheduled}
         />
       )}
     </div>

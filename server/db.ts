@@ -465,7 +465,12 @@ export function parseRow(table: string, row: Record<string, any>): Record<string
     }
   }
   for (const col of BOOL_COLS[table] ?? []) {
-    if (col in out) out[col] = out[col] === 1 || out[col] === true;
+    // Preserve null/undefined as-is (e.g. applications.has_cdl on rows where
+    // it was never asked) — coercing it to false made "not asked" look like
+    // a real "no" answer to every reader of this column.
+    if (col in out && out[col] !== null && out[col] !== undefined) {
+      out[col] = out[col] === 1 || out[col] === true;
+    }
   }
   return out;
 }

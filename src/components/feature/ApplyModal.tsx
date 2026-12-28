@@ -24,8 +24,8 @@ export default function ApplyModal({ jobId, jobTitle = "", jobCompany = "", isOp
     fullName: "",
     email: "",
     phone: "",
-    cdlClass: "A" as "A" | "B" | "C" | "none",
-    experience: "1-3 years",
+    cdlClass: "" as "A" | "B" | "C" | "none" | "",
+    experience: "",
     endorsements: [] as string[],
     routeType: "",
     equipment: "",
@@ -60,6 +60,8 @@ export default function ApplyModal({ jobId, jobTitle = "", jobCompany = "", isOp
     else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(applyData.email)) errors.email = "Enter a valid email";
     if (!applyData.phone.trim()) errors.phone = "Phone number is required";
     else if (!/^\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}$/.test(applyData.phone)) errors.phone = "Enter a valid US phone number";
+    if (!applyData.cdlClass) errors.cdlClass = "Please select your CDL status";
+    if (!applyData.experience) errors.experience = "Please select your experience level";
     if (!applyData.consent) errors.consent = "You must agree to be contacted to submit";
 
     if (Object.keys(errors).length > 0) { setApplyErrors(errors); return; }
@@ -135,7 +137,7 @@ export default function ApplyModal({ jobId, jobTitle = "", jobCompany = "", isOp
     setTab("apply");
     setStep("form");
     setApplyData({
-      fullName: "", email: "", phone: "", cdlClass: "A", experience: "1-3 years",
+      fullName: "", email: "", phone: "", cdlClass: "", experience: "",
       endorsements: [], routeType: "", equipment: "", homeTimePreference: "", minPay: "",
       consent: false,
     });
@@ -275,16 +277,19 @@ export default function ApplyModal({ jobId, jobTitle = "", jobCompany = "", isOp
                       </button>
                     ))}
                   </div>
+                  {applyErrors.cdlClass && <p className="mt-1 text-xs text-red-500">{applyErrors.cdlClass}</p>}
                 </div>
 
                 <div className="mb-4">
                   <label className="mb-1.5 block text-sm font-medium text-brand-text">Experience Level</label>
                   <select value={applyData.experience} onChange={(e) => setApplyData({ ...applyData, experience: e.target.value })}
                     className="w-full rounded-lg border border-brand-border bg-brand-bg px-3 py-2.5 text-sm text-brand-text outline-none transition-colors focus:border-brand-orange">
+                    <option value="" disabled>Select experience level</option>
                     <option value="Less than 1 year">Less than 1 year</option>
                     <option value="1-3 years">1 - 3 years</option>
                     <option value="3+ years">3+ years</option>
                   </select>
+                  {applyErrors.experience && <p className="mt-1 text-xs text-red-500">{applyErrors.experience}</p>}
                 </div>
 
                 <div className="mb-4">

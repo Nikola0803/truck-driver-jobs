@@ -386,6 +386,12 @@ const migrations = [
   // actually browsed — not just the form they filled in. Null for contacts
   // added manually in the admin, or submitted before this column existed.
   `ALTER TABLE business_contacts ADD COLUMN session_id TEXT`,
+  // Flagged at ingest time in /api/track from the request's user-agent (see
+  // BOT_UA_PATTERN there) — catches known crawlers and headless/automated
+  // browsers (including our own Playwright test runs). Rows are kept, never
+  // deleted, just excluded from the admin's read-side aggregates by default,
+  // since no user-agent check catches every bot.
+  `ALTER TABLE analytics_events ADD COLUMN is_bot INTEGER DEFAULT 0`,
 ];
 
 for (const sql of migrations) {
@@ -404,6 +410,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_analytics_site ON analytics_events (site);
   CREATE INDEX IF NOT EXISTS idx_business_contacts_session_id ON business_contacts (session_id);
   CREATE INDEX IF NOT EXISTS idx_analytics_session_id ON analytics_events (session_id);
+  CREATE INDEX IF NOT EXISTS idx_analytics_is_bot ON analytics_events (is_bot);
 `);
 
 // ── JSON field helpers ───────────────────────────────────────────────────

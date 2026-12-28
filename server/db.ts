@@ -178,6 +178,23 @@ db.exec(`
     updated_at   TEXT DEFAULT (datetime('now'))
   );
 
+  -- Per-page SEO metadata (title/description/OG image), keyed by site + path.
+  -- truckdriverjobs.co's own pages don't use this yet (its "SEO Pages" admin
+  -- screen is about programmatic job-landing pages, driven by job data, not
+  -- hand-edited metadata) — this exists for fleetsentry.co, whose static
+  -- marketing pages currently all share one hardcoded <title>/<meta>.
+  CREATE TABLE IF NOT EXISTS seo_meta (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    site        TEXT NOT NULL DEFAULT 'tdj',
+    path        TEXT NOT NULL,
+    title       TEXT,
+    description TEXT,
+    og_image    TEXT,
+    created_at  TEXT DEFAULT (datetime('now')),
+    updated_at  TEXT DEFAULT (datetime('now')),
+    UNIQUE (site, path)
+  );
+
   CREATE TABLE IF NOT EXISTS leads (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     full_name        TEXT NOT NULL,
@@ -386,6 +403,11 @@ const migrations = [
   // actually browsed — not just the form they filled in. Null for contacts
   // added manually in the admin, or submitted before this column existed.
   `ALTER TABLE business_contacts ADD COLUMN session_id TEXT`,
+  // Which site a blog post belongs to — 'tdj' (truckdriverjobs.co) or 'eld'
+  // (fleetsentry.co). Existing rows predate this column, so they default to
+  // 'tdj', correctly: every post ever written through this admin so far was
+  // truckdriverjobs.co's.
+  `ALTER TABLE blog_posts ADD COLUMN site TEXT DEFAULT 'tdj'`,
 ];
 
 for (const sql of migrations) {
@@ -404,6 +426,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_analytics_site ON analytics_events (site);
   CREATE INDEX IF NOT EXISTS idx_business_contacts_session_id ON business_contacts (session_id);
   CREATE INDEX IF NOT EXISTS idx_analytics_session_id ON analytics_events (session_id);
+  CREATE INDEX IF NOT EXISTS idx_blog_posts_site ON blog_posts (site);
 `);
 
 // ── JSON field helpers ───────────────────────────────────────────────────

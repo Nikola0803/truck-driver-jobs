@@ -51,6 +51,7 @@ export default function BlogPost() {
         .from("blog_posts")
         .select("id, slug, title, excerpt, content, category, read_time, published_at, updated_at, image_url, meta_description")
         .eq("slug", slug)
+        .eq("site", "tdj")
         .maybeSingle();
 
       if (!error && data) {
@@ -60,6 +61,7 @@ export default function BlogPost() {
           .from("blog_posts")
           .select("id, slug, title, category, read_time, published_at")
           .eq("category", data.category)
+          .eq("site", "tdj")
           .neq("slug", slug)
           .order("published_at", { ascending: false })
           .limit(3);
@@ -70,6 +72,7 @@ export default function BlogPost() {
           const { data: anyRel } = await db
             .from("blog_posts")
             .select("id, slug, title, category, read_time, published_at")
+            .eq("site", "tdj")
             .neq("slug", slug)
             .order("published_at", { ascending: false })
             .limit(3);

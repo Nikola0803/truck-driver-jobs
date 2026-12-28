@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { db } from "@/lib/db";
+import type { ActiveSite } from "@/hooks/useActiveSite";
 
 function slugify(text: string): string {
   return text
@@ -11,11 +12,12 @@ function slugify(text: string): string {
 
 interface BlogPostFormProps {
   post?: any;
+  defaultSite: ActiveSite;
   onClose: () => void;
   onSave: () => void;
 }
 
-export default function BlogPostFormModal({ post, onClose, onSave }: BlogPostFormProps) {
+export default function BlogPostFormModal({ post, defaultSite, onClose, onSave }: BlogPostFormProps) {
   const [title, setTitle] = useState(post?.title || "");
   const [slug, setSlug] = useState(post?.slug || "");
   const [excerpt, setExcerpt] = useState(post?.excerpt || "");
@@ -51,6 +53,7 @@ export default function BlogPostFormModal({ post, onClose, onSave }: BlogPostFor
       featured,
       image_url: imageUrl.trim() || null,
       meta_description: metaDescription.trim() || null,
+      site: post?.site || defaultSite,
       updated_at: new Date().toISOString(),
     };
 
@@ -70,6 +73,9 @@ export default function BlogPostFormModal({ post, onClose, onSave }: BlogPostFor
         <div className="flex items-center justify-between border-b border-brand-border px-6 py-4">
           <h2 className="font-heading text-xl font-bold text-foreground-950">
             {isEdit ? "Edit Blog Post" : "New Blog Post"}
+            <span className="ml-2 align-middle text-xs font-semibold text-foreground-400">
+              {(post?.site || defaultSite) === "tdj" ? "TruckDriverJobs" : "Sentry / ELD"}
+            </span>
           </h2>
           <button
             onClick={onClose}

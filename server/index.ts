@@ -289,7 +289,7 @@ app.post("/api/rpc/generate-content", async (c) => {
 // ────────────────────────────────────────────────────────────────────────
 
 // Anyone may read these. Everything else needs a login, and most of it needs admin.
-const PUBLIC_TABLES = new Set(["jobs", "blog_posts", "service_providers"]);
+const PUBLIC_TABLES = new Set(["jobs", "blog_posts", "service_providers", "seo_meta"]);
 // Sites this admin tracks analytics/business data for. "tdj" is
 // truckdriverjobs.co (this codebase); "eld" is the separate Sentry/ELD
 // marketing site (Nikola0803/eld), which has no backend of its own and
@@ -304,7 +304,7 @@ const ALLOWED_TABLES = new Set([
   "campaigns", "content_templates", "recruitment_groups",
   "queued_posts", "published_posts", "blog_posts", "analytics_events",
   "service_providers", "service_requests",
-  "business_contacts", "outreach_campaigns",
+  "business_contacts", "outreach_campaigns", "seo_meta",
 ]);
 // Tables a signed-in driver may read, limited to their own rows (by this column)
 const OWNER_COLUMN: Record<string, string> = { saved_jobs: "user_id", applications: "user_id", profiles: "id" };
@@ -2215,8 +2215,10 @@ app.get("/sitemap.xml", (c) => {
      LIMIT 2000`
   ).all(cutoffDate) as { id: number; title: string; company: string; updated_at: string | null; created_at: string }[];
 
+  // truckdriverjobs.co's sitemap, so only its own posts — a Sentry/ELD post
+  // must never show up here (and vice versa on fleetsentry.co's own sitemap).
   const posts = db.prepare(
-    "SELECT slug, updated_at, published_at FROM blog_posts WHERE status = 'published' ORDER BY published_at DESC"
+    "SELECT slug, updated_at, published_at FROM blog_posts WHERE status = 'published' AND site = 'tdj' ORDER BY published_at DESC"
   ).all() as { slug: string; updated_at: string | null; published_at: string }[];
 
   const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

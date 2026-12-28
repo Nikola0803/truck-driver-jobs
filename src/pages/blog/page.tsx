@@ -30,6 +30,7 @@ export default function Blog() {
       const { data, error } = await db
         .from("blog_posts")
         .select("id, slug, title, excerpt, category, read_time, published_at, featured, image_url")
+        .eq("site", "tdj")
         .order("published_at", { ascending: false });
 
       if (!error && data) {

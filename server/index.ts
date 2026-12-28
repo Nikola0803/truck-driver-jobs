@@ -114,6 +114,51 @@ function getClientIp(c: any): string | null {
   return c.req.header("x-real-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
 }
 
+// Expands an IPv6 address's "::" shorthand and returns its first 4 hextets
+// (the /64 prefix a home ISP/router typically delegates to one household —
+// every device on that network gets its own suffix, but shares this
+// prefix). Returns null for anything that doesn't parse as 8-or-fewer
+// hextets with at most one "::", so callers fall back to exact matching.
+function ipv6Prefix64(ip: string): string | null {
+  const sides = ip.split("::");
+  if (sides.length > 2) return null;
+  const head = sides[0] ? sides[0].split(":").filter(Boolean) : [];
+  const tail = sides.length === 2 && sides[1] ? sides[1].split(":").filter(Boolean) : [];
+
+  let groups: string[];
+  if (sides.length === 1) {
+    if (head.length !== 8) return null;
+    groups = head;
+  } else {
+    // "::" stands in for however many all-zero groups make the total 8 —
+    // those zero groups have to be spliced in between head and tail, not
+    // just dropped, or a prefix that only differs after the "::" (e.g. two
+    // addresses in the same /64 but with different suffixes) would come
+    // out wrong.
+    const missing = 8 - head.length - tail.length;
+    if (missing < 1) return null; // "::" must collapse at least one group
+    groups = [...head, ...Array(missing).fill("0"), ...tail];
+  }
+
+  if (groups.length < 4) return null;
+  try {
+    return groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(":");
+  } catch {
+    return null;
+  }
+}
+
+// Normalizes an IP into what we actually match/store: an IPv4 address as-is
+// (a home network's devices typically share one public IPv4), or an IPv6
+// address's /64 prefix (each device usually gets its own full address, but
+// shares this much with the rest of the household) — so we never need the
+// exact device address for IPv6 either, just enough to identify the network.
+function ipMatchKey(ip: string): string {
+  if (!ip.includes(":")) return `v4:${ip}`;
+  const prefix = ipv6Prefix64(ip);
+  return prefix ? `v6:${prefix}` : `v6raw:${ip}`;
+}
+
 const upsertAdminIp = db.prepare(
   `INSERT INTO admin_ips (ip, last_seen) VALUES (?, datetime('now'))
    ON CONFLICT(ip) DO UPDATE SET last_seen = datetime('now')`
@@ -128,11 +173,13 @@ function requireAdmin(c: any) {
   // Every authenticated admin request refreshes this IP's last_seen, so the
   // ignore list in /api/track below always reflects wherever Nik is
   // currently signed in from — and a stale entry (he hasn't been signed in
-  // from that IP in a while) ages out on its own, see ADMIN_IP_TTL. This is
-  // never exposed through the generic /api/:table API (admin_ips isn't in
-  // ALLOWED_TABLES) or returned to any client.
+  // from that IP in a while) ages out on its own, see ADMIN_IP_TTL. Stored
+  // as ipMatchKey(), not the raw address, so an IPv6 entry only ever holds a
+  // /64 network prefix, never one device's full address. Never exposed
+  // through the generic /api/:table API (admin_ips isn't in ALLOWED_TABLES)
+  // or returned to any client.
   const ip = getClientIp(c);
-  if (ip) { try { upsertAdminIp.run(ip); } catch { /* best-effort */ } }
+  if (ip) { try { upsertAdminIp.run(ipMatchKey(ip)); } catch { /* best-effort */ } }
 
   return null;
 }
@@ -581,12 +628,12 @@ app.post("/api/track", async (c) => {
   const siteTag = typeof site === "string" && site.trim() ? site.trim().slice(0, 32) : "tdj";
 
   // Checked in this order because an admin-IP match is a hard exclusion
-  // (it's Nik, browsing from wherever he was last signed in from) — no
-  // point also labeling it "bot". Doesn't catch a phone on mobile data (a
-  // different IP than his wifi) or a signed-out device on an IPv6 network
-  // (each device typically gets its own IPv6, unlike a shared IPv4) — the
-  // ?tdj_optout= opt-out in src/lib/analytics.ts covers those instead.
-  const excludedReason: "admin_ip" | "bot" | null = clientIp && isKnownAdminIp.get(clientIp)
+  // (it's Nik, browsing from wherever he was last signed in from — or, for
+  // IPv6, the same /64 network, see ipMatchKey) — no point also labeling it
+  // "bot". Doesn't catch a phone on mobile data (a different network than
+  // his home wifi) — the ?tdj_optout= opt-out in src/lib/analytics.ts
+  // covers that instead.
+  const excludedReason: "admin_ip" | "bot" | null = clientIp && isKnownAdminIp.get(ipMatchKey(clientIp))
     ? "admin_ip"
     : (user_agent && BOT_UA_PATTERN.test(user_agent) ? "bot" : null);
 

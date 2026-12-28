@@ -224,13 +224,15 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_analytics_session     ON analytics_events (session_id);
   CREATE INDEX IF NOT EXISTS idx_analytics_created_at  ON analytics_events (created_at);
 
-  -- IPs seen on an authenticated admin request, refreshed on every one (see
-  -- requireAdmin in server/index.ts) so this always reflects wherever an
+  -- IPs (actually ipMatchKey() values — see server/index.ts: an IPv4
+  -- address as-is, or just an IPv6 address's /64 network prefix, never one
+  -- device's full IPv6) seen on an authenticated admin request, refreshed
+  -- on every one (see requireAdmin) so this always reflects wherever an
   -- admin is currently signed in from. Used only to exclude matching visits
   -- from analytics (see excluded_reason below) — never exposed through the
   -- generic /api/:table API (not in ALLOWED_TABLES) or any response body.
   -- Not the same thing as storing a visitor's IP: this table only ever
-  -- holds IPs an admin session itself was seen on.
+  -- holds keys an admin session itself was seen on.
   CREATE TABLE IF NOT EXISTS admin_ips (
     ip        TEXT PRIMARY KEY,
     last_seen TEXT DEFAULT (datetime('now'))

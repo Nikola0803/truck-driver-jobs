@@ -131,6 +131,24 @@ export default function ForFleets() {
       }
     });
 
+    // Best-effort capture into the admin's Business > Enquiries tab. Same-origin,
+    // never blocks or fails the actual Readdy Forms submission below.
+    fetch("/api/business/contact", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: formData.get("contact_name"),
+        email: formData.get("email"),
+        phone: formData.get("phone"),
+        company: formData.get("company_name"),
+        type: "employer_lead",
+        channel: "website",
+        site: "tdj",
+        message: formData.get("notes") || undefined,
+      }),
+      keepalive: true,
+    }).catch(() => {});
+
     try {
       const res = await fetch("https://readdy.ai/api/form/d852gc1n2eikjpjtqhu0", {
         method: "POST",

@@ -5,6 +5,7 @@ const STATUSES = ["draft", "active", "paused", "completed"];
 
 interface CampaignFormProps {
   campaign?: any;
+  site: string;
   onClose: () => void;
   onSave: () => void;
 }
@@ -14,7 +15,7 @@ function dollarsToCents(v: string): number {
   return Number.isFinite(n) ? Math.round(n * 100) : 0;
 }
 
-export default function CampaignFormModal({ campaign, onClose, onSave }: CampaignFormProps) {
+export default function CampaignFormModal({ campaign, site, onClose, onSave }: CampaignFormProps) {
   const [name, setName] = useState(campaign?.name || "");
   const [channel, setChannel] = useState(campaign?.channel || "paid_ads");
   const [platform, setPlatform] = useState(campaign?.platform || "");
@@ -53,7 +54,7 @@ export default function CampaignFormModal({ campaign, onClose, onSave }: Campaig
     if (isEdit) {
       await db.from("outreach_campaigns").update(payload).eq("id", campaign.id);
     } else {
-      await db.from("outreach_campaigns").insert({ ...payload, created_at: new Date().toISOString() });
+      await db.from("outreach_campaigns").insert({ ...payload, site, created_at: new Date().toISOString() });
     }
 
     setSaving(false);

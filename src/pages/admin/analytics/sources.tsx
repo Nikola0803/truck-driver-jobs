@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AnalyticsTabs from "./AnalyticsTabs";
+import { useActiveSite } from "@/hooks/useActiveSite";
 
 interface SourceRow {
   key: string;
@@ -45,6 +46,7 @@ function classifyChannel(domain: string): string {
 }
 
 export default function AnalyticsSources() {
+  const { site } = useActiveSite();
   const [searchParams] = useSearchParams();
   const days = parseInt(searchParams.get("days") ?? "30", 10);
   const [dim, setDim] = useState<Dim>("channel");
@@ -58,12 +60,12 @@ export default function AnalyticsSources() {
     setLoading(true);
     // Always fetch referrer_domain — we derive channel from it client-side
     const fetchDim = dim === "channel" ? "referrer_domain" : dim;
-    fetch(`/api/admin/analytics/sources?days=${days}&dim=${fetchDim}`, { headers: authHeaders })
+    fetch(`/api/admin/analytics/sources?days=${days}&dim=${fetchDim}&site=${site}`, { headers: authHeaders })
       .then((r) => r.ok ? r.json() : null)
       .then((d) => { if (d) setRefData(d); })
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, [days, dim]);
+  }, [days, dim, site]);
 
   // Build channel-grouped rows from referrer_domain data
   const rows: SourceRow[] = (() => {

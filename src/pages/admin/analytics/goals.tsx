@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AnalyticsTabs from "./AnalyticsTabs";
+import { useActiveSite } from "@/hooks/useActiveSite";
 
 interface GoalRow {
   name: string;
@@ -22,11 +23,9 @@ const EVENT_LABELS: Record<string, string> = {
 };
 
 export default function AnalyticsGoals() {
+  const { site } = useActiveSite();
   const [searchParams] = useSearchParams();
   const days = parseInt(searchParams.get("days") ?? "30", 10);
-  // Set by the workspace switcher once more than one site reports into this
-  // admin; omitted (or "all") combines every site's events.
-  const site = searchParams.get("site");
   const [data, setData] = useState<GoalsData | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -35,9 +34,7 @@ export default function AnalyticsGoals() {
 
   useEffect(() => {
     setLoading(true);
-    const params = new URLSearchParams({ days: String(days) });
-    if (site) params.set("site", site);
-    fetch(`/api/admin/analytics/goals?${params}`, { headers: authHeaders })
+    fetch(`/api/admin/analytics/goals?days=${days}&site=${site}`, { headers: authHeaders })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d) setData(d); })
       .catch(console.error)

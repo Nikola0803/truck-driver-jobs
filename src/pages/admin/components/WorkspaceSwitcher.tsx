@@ -1,14 +1,18 @@
-// Scaffold for switching this admin between sites (truck-driver-jobs, and
-// eld/sentry once that repo is connected and wired in). Only one real
-// workspace exists today, so this just shows it plus a disabled placeholder
-// — swap the placeholder for a real option (and real routing) once a second
-// site's data is reachable from here.
-const WORKSPACES = [
-  { id: "tdj", label: "TruckDriverJobs", disabled: false },
-  { id: "eld", label: "Sentry / ELD — coming soon", disabled: true },
+import { useActiveSite, SITE_LABELS, type ActiveSite } from "@/hooks/useActiveSite";
+
+// Switches the admin between sites. Business Contacts, Outreach, and the
+// Analytics tabs all read the active site from this same context and scope
+// their data to it — truck-driver-jobs' own tables/events default to "tdj",
+// and the eld/Sentry marketing site (no admin of its own) posts its
+// enquiries and pageviews here tagged "eld".
+const WORKSPACES: { id: ActiveSite; label: string }[] = [
+  { id: "tdj", label: SITE_LABELS.tdj },
+  { id: "eld", label: SITE_LABELS.eld },
 ];
 
 export default function WorkspaceSwitcher() {
+  const { site, setSite } = useActiveSite();
+
   return (
     <div className="border-b border-brand-border p-3">
       <label className="mb-1.5 block px-1 text-[10px] font-bold uppercase tracking-wider text-foreground-400">
@@ -16,12 +20,12 @@ export default function WorkspaceSwitcher() {
       </label>
       <select
         aria-label="Active workspace"
-        value="tdj"
-        disabled
-        className="w-full cursor-not-allowed rounded-lg border border-brand-border bg-background-50 px-3 py-2 text-sm font-bold text-foreground-950 outline-none disabled:opacity-80"
+        value={site}
+        onChange={(e) => setSite(e.target.value as ActiveSite)}
+        className="w-full rounded-lg border border-brand-border bg-background-50 px-3 py-2 text-sm font-bold text-foreground-950 outline-none"
       >
         {WORKSPACES.map((w) => (
-          <option key={w.id} value={w.id} disabled={w.disabled}>
+          <option key={w.id} value={w.id}>
             {w.label}
           </option>
         ))}

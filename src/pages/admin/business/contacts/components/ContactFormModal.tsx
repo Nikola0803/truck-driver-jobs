@@ -5,11 +5,12 @@ const STATUSES = ["new", "in_progress", "resolved", "archived"];
 
 interface ContactFormProps {
   contact?: any;
+  site: string;
   onClose: () => void;
   onSave: () => void;
 }
 
-export default function ContactFormModal({ contact, onClose, onSave }: ContactFormProps) {
+export default function ContactFormModal({ contact, site, onClose, onSave }: ContactFormProps) {
   const [name, setName] = useState(contact?.name || "");
   const [email, setEmail] = useState(contact?.email || "");
   const [phone, setPhone] = useState(contact?.phone || "");
@@ -45,7 +46,7 @@ export default function ContactFormModal({ contact, onClose, onSave }: ContactFo
     if (isEdit) {
       await db.from("business_contacts").update(payload).eq("id", contact.id);
     } else {
-      await db.from("business_contacts").insert({ ...payload, created_at: new Date().toISOString() });
+      await db.from("business_contacts").insert({ ...payload, site, created_at: new Date().toISOString() });
     }
 
     setSaving(false);

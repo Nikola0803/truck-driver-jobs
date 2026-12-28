@@ -490,6 +490,7 @@ app.post("/api/track", async (c) => {
     utm_medium = null,
     utm_campaign = null,
     metadata = {},
+    site = "tdj",
   } = body || {};
 
   if (!event_type) return c.json({ message: "event_type required" }, 400);
@@ -520,13 +521,20 @@ app.post("/api/track", async (c) => {
     } catch { /* bad/unparseable IP — leave geo null */ }
   }
 
+  // "site" is a free-text tag, not an auth boundary — anyone can claim any
+  // value here, same as any other field on this public endpoint. It only
+  // ever drives which admin dashboard a row is grouped under, nothing
+  // privileged. Non-string/empty values fall back to 'tdj' rather than
+  // letting bad data create a stray workspace.
+  const siteTag = typeof site === "string" && site.trim() ? site.trim().slice(0, 32) : "tdj";
+
   db.prepare(
-    `INSERT INTO analytics_events (event_type, session_id, path, referrer, referrer_domain, utm_source, utm_medium, utm_campaign, user_agent, metadata, country, region, city)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    `INSERT INTO analytics_events (event_type, session_id, path, referrer, referrer_domain, utm_source, utm_medium, utm_campaign, user_agent, metadata, country, region, city, site)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     event_type, session_id, path, referrer, referrer_domain,
     utm_source, utm_medium, utm_campaign, user_agent, JSON.stringify(metadata ?? {}),
-    country, region, city
+    country, region, city, siteTag
   );
 
   return c.json({ ok: true });
@@ -762,20 +770,25 @@ app.get("/api/admin/analytics/goals", (c) => {
   const daysParam = parseInt(c.req.query("days") ?? "30", 10);
   const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
   const since = `datetime('now', '-${days} days')`;
+  // ?site= scopes to one property's events; omit (or "all") to combine every
+  // site this admin tracks. Each row is tagged at ingest time in /api/track.
+  const site = c.req.query("site");
+  const siteFilter = site && site !== "all" ? " AND site = ?" : "";
+  const siteParams = site && site !== "all" ? [site] : [];
 
   const totalsRow = db.prepare(
     `SELECT COUNT(DISTINCT session_id) as visitors, COUNT(*) as visits
-     FROM analytics_events WHERE created_at >= ${since}`
-  ).get() as { visitors: number; visits: number };
+     FROM analytics_events WHERE created_at >= ${since}${siteFilter}`
+  ).get(...siteParams) as { visitors: number; visits: number };
 
   const rows = db.prepare(
     `SELECT event_type as name,
             COUNT(DISTINCT session_id) as visitors,
             COUNT(*) as visits
      FROM analytics_events
-     WHERE created_at >= ${since} AND event_type IS NOT NULL AND event_type != ''
+     WHERE created_at >= ${since} AND event_type IS NOT NULL AND event_type != ''${siteFilter}
      GROUP BY event_type ORDER BY visitors DESC LIMIT 50`
-  ).all();
+  ).all(...siteParams);
 
   return c.json({ totals: totalsRow, rows });
 });
@@ -792,30 +805,35 @@ app.get("/api/admin/analytics/map", (c) => {
   const daysParam = parseInt(c.req.query("days") ?? "30", 10);
   const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
   const since = `datetime('now', '-${days} days')`;
+  // ?site= scopes to one property's events; omit (or "all") to combine every
+  // site this admin tracks. Each row is tagged at ingest time in /api/track.
+  const site = c.req.query("site");
+  const siteFilter = site && site !== "all" ? " AND site = ?" : "";
+  const siteParams = site && site !== "all" ? [site] : [];
 
   const countries = db.prepare(
     `SELECT country as key,
             COUNT(DISTINCT session_id) as visitors,
             COUNT(*) as visits
      FROM analytics_events
-     WHERE created_at >= ${since} AND country IS NOT NULL AND country != ''
+     WHERE created_at >= ${since} AND country IS NOT NULL AND country != ''${siteFilter}
      GROUP BY country ORDER BY visitors DESC LIMIT 50`
-  ).all();
+  ).all(...siteParams);
 
   const cities = db.prepare(
     `SELECT country, city,
             COUNT(DISTINCT session_id) as visitors,
             COUNT(*) as visits
      FROM analytics_events
-     WHERE created_at >= ${since} AND city IS NOT NULL AND city != ''
+     WHERE created_at >= ${since} AND city IS NOT NULL AND city != ''${siteFilter}
      GROUP BY country, city ORDER BY visitors DESC LIMIT 100`
-  ).all();
+  ).all(...siteParams);
 
   const unknownRow = db.prepare(
     `SELECT COUNT(DISTINCT session_id) as visitors
      FROM analytics_events
-     WHERE created_at >= ${since} AND (country IS NULL OR country = '')`
-  ).get() as { visitors: number };
+     WHERE created_at >= ${since} AND (country IS NULL OR country = '')${siteFilter}`
+  ).get(...siteParams) as { visitors: number };
 
   return c.json({ countries, cities, unknownVisitors: unknownRow.visitors ?? 0 });
 });
@@ -850,8 +868,14 @@ app.get("/api/admin/analytics/sessions", (c) => {
 app.get("/api/admin/analytics/gsc", async (c) => {
   const denied = requireAdmin(c); if (denied) return denied;
 
+  // One GCP service account (GSC_KEY_JSON) can be granted access to more
+  // than one Search Console property, so only the property URL needs to
+  // vary per site: ?site=eld reads GSC_SITE_URL_ELD, falling back to the
+  // unsuffixed GSC_SITE_URL for 'tdj' or when no per-site var is set.
   const keyJson = process.env.GSC_KEY_JSON;
-  const siteUrl = process.env.GSC_SITE_URL;
+  const site = c.req.query("site");
+  const siteSuffix = site && site !== "tdj" && site !== "all" ? `_${site.toUpperCase()}` : "";
+  const siteUrl = (siteSuffix && process.env[`GSC_SITE_URL${siteSuffix}`]) || process.env.GSC_SITE_URL;
 
   if (!keyJson || !siteUrl) {
     return c.json({ configured: false, rows: [] });

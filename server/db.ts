@@ -374,6 +374,11 @@ const migrations = [
   `ALTER TABLE analytics_events ADD COLUMN country TEXT`,
   `ALTER TABLE analytics_events ADD COLUMN region TEXT`,
   `ALTER TABLE analytics_events ADD COLUMN city TEXT`,
+  // Forward-looking, like business_contacts.site / outreach_campaigns.site:
+  // lets Goals/Map (and this table generally) be filtered per-property once
+  // more than one site reports into this admin. Every existing + default row
+  // is 'tdj'.
+  `ALTER TABLE analytics_events ADD COLUMN site TEXT DEFAULT 'tdj'`,
 ];
 
 for (const sql of migrations) {
@@ -389,6 +394,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_jobs_dedupe_key ON jobs (dedupe_key);
   CREATE INDEX IF NOT EXISTS idx_jobs_scraped_at ON jobs (scraped_at);
   CREATE INDEX IF NOT EXISTS idx_analytics_country ON analytics_events (country);
+  CREATE INDEX IF NOT EXISTS idx_analytics_site    ON analytics_events (site);
 `);
 
 // ── JSON field helpers ───────────────────────────────────────────────────

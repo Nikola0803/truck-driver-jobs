@@ -20,6 +20,9 @@ interface MapData {
 export default function AnalyticsMap() {
   const [searchParams] = useSearchParams();
   const days = parseInt(searchParams.get("days") ?? "30", 10);
+  // Set by the workspace switcher once more than one site reports into this
+  // admin; omitted (or "all") combines every site's events.
+  const site = searchParams.get("site");
   const [data, setData] = useState<MapData | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeCountry, setActiveCountry] = useState<string | null>(null);
@@ -29,12 +32,14 @@ export default function AnalyticsMap() {
 
   useEffect(() => {
     setLoading(true);
-    fetch(`/api/admin/analytics/map?days=${days}`, { headers: authHeaders })
+    const params = new URLSearchParams({ days: String(days) });
+    if (site) params.set("site", site);
+    fetch(`/api/admin/analytics/map?${params}`, { headers: authHeaders })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d) { setData(d); setActiveCountry(d.countries[0]?.key ?? null); } })
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, [days]);
+  }, [days, site]);
 
   const countries = data?.countries ?? [];
   const totalCountryVisitors = countries.reduce((a, c) => a + c.visitors, 0);

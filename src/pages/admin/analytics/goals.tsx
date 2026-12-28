@@ -24,6 +24,9 @@ const EVENT_LABELS: Record<string, string> = {
 export default function AnalyticsGoals() {
   const [searchParams] = useSearchParams();
   const days = parseInt(searchParams.get("days") ?? "30", 10);
+  // Set by the workspace switcher once more than one site reports into this
+  // admin; omitted (or "all") combines every site's events.
+  const site = searchParams.get("site");
   const [data, setData] = useState<GoalsData | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -32,12 +35,14 @@ export default function AnalyticsGoals() {
 
   useEffect(() => {
     setLoading(true);
-    fetch(`/api/admin/analytics/goals?days=${days}`, { headers: authHeaders })
+    const params = new URLSearchParams({ days: String(days) });
+    if (site) params.set("site", site);
+    fetch(`/api/admin/analytics/goals?${params}`, { headers: authHeaders })
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => { if (d) setData(d); })
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, [days]);
+  }, [days, site]);
 
   const rows = data?.rows ?? [];
   const totalVisitors = data?.totals.visitors ?? 0;

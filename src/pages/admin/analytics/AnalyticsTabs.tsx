@@ -7,6 +7,7 @@ const TABS = [
   { href: "/admin/analytics/funnel", label: "Funnel", icon: "ri-filter-3-line", end: false },
   { href: "/admin/analytics/sessions", label: "Journeys", icon: "ri-route-line", end: false },
   { href: "/admin/analytics/rankings", label: "Rankings", icon: "ri-search-eye-line", end: false },
+  { href: "/admin/analytics/goals", label: "Goals", icon: "ri-flag-2-line", end: false },
 ];
 
 const DAYS_OPTIONS = [7, 14, 30, 60, 90];

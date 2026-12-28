@@ -728,6 +728,37 @@ app.get("/api/admin/analytics/funnel", (c) => {
   return c.json({ steps, byChannel });
 });
 
+/**
+ * GET /api/admin/analytics/goals — every distinct event_type we log counts as
+ * a "goal" (pageview included), with visitors/visits and conversion rate
+ * against total site visitors in range. Same idea as peptide-saas's goals
+ * dashboard, adapted to this site's existing analytics_events table — no new
+ * instrumentation needed since every event already funnels through it.
+ */
+app.get("/api/admin/analytics/goals", (c) => {
+  const denied = requireAdmin(c); if (denied) return denied;
+
+  const daysParam = parseInt(c.req.query("days") ?? "30", 10);
+  const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
+  const since = `datetime('now', '-${days} days')`;
+
+  const totalsRow = db.prepare(
+    `SELECT COUNT(DISTINCT session_id) as visitors, COUNT(*) as visits
+     FROM analytics_events WHERE created_at >= ${since}`
+  ).get() as { visitors: number; visits: number };
+
+  const rows = db.prepare(
+    `SELECT event_type as name,
+            COUNT(DISTINCT session_id) as visitors,
+            COUNT(*) as visits
+     FROM analytics_events
+     WHERE created_at >= ${since} AND event_type IS NOT NULL AND event_type != ''
+     GROUP BY event_type ORDER BY visitors DESC LIMIT 50`
+  ).all();
+
+  return c.json({ totals: totalsRow, rows });
+});
+
 /** GET /api/admin/analytics/sessions — paginated session list */
 app.get("/api/admin/analytics/sessions", (c) => {
   const denied = requireAdmin(c); if (denied) return denied;

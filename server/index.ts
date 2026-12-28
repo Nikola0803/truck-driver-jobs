@@ -294,6 +294,7 @@ const ALLOWED_TABLES = new Set([
   "campaigns", "content_templates", "recruitment_groups",
   "queued_posts", "published_posts", "blog_posts", "analytics_events",
   "service_providers", "service_requests",
+  "business_contacts", "outreach_campaigns",
 ]);
 // Tables a signed-in driver may read, limited to their own rows (by this column)
 const OWNER_COLUMN: Record<string, string> = { saved_jobs: "user_id", applications: "user_id", profiles: "id" };

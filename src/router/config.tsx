@@ -40,6 +40,8 @@ const ScraperPage = lazy(() => import("../pages/admin/scraper/page"));
 const AdminLeads = lazy(() => import("../pages/admin/leads/page"));
 const AdminUsers = lazy(() => import("../pages/admin/users/page"));
 const DirectoryManager = lazy(() => import("../pages/admin/directory/page"));
+const BusinessContacts = lazy(() => import("../pages/admin/business/contacts/page"));
+const OutreachCampaigns = lazy(() => import("../pages/admin/business/outreach/page"));
 
 function AdminFallback() {
   return (
@@ -113,6 +115,8 @@ const routes: RouteObject[] = [
       { path: "scraper", element: withSuspense(<ScraperPage />) },
       { path: "leads", element: withSuspense(<AdminLeads />) },
       { path: "users", element: withSuspense(<AdminUsers />) },
+      { path: "business/contacts", element: withSuspense(<BusinessContacts />) },
+      { path: "business/outreach", element: withSuspense(<OutreachCampaigns />) },
     ],
   },
   {

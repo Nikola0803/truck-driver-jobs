@@ -1,5 +1,11 @@
 import { NavLink, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
+import WorkspaceSwitcher from "./WorkspaceSwitcher";
+
+const BUSINESS_ITEMS = [
+  { to: "/admin/business/contacts", label: "Enquiries", icon: "ri-customer-service-2-line" },
+  { to: "/admin/business/outreach", label: "Ads & Outreach", icon: "ri-mail-send-line" },
+];
 
 const CRM_ITEMS = [
   { to: "/admin", label: "Dashboard", icon: "ri-dashboard-line", end: true },
@@ -37,8 +43,34 @@ export default function AdminSidebar() {
         </div>
       </div>
 
+      <WorkspaceSwitcher />
+
       {/* Navigation */}
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
+        {/* Business CRM Section */}
+        <div>
+          <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-wider text-foreground-400">Business CRM</p>
+          <ul className="space-y-0.5">
+            {BUSINESS_ITEMS.map((item) => (
+              <li key={item.to}>
+                <NavLink
+                  to={item.to}
+                  className={({ isActive }) =>
+                    `flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors ${
+                      isActive
+                        ? "bg-primary-50 text-primary-600"
+                        : "text-foreground-600 hover:bg-background-100 hover:text-foreground-950"
+                    }`
+                  }
+                >
+                  <i className={`${item.icon} text-base`} />
+                  {item.label}
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </div>
+
         {/* CRM Section */}
         <div>
           <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-wider text-foreground-400">Recruitment CRM</p>

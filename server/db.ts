@@ -223,7 +223,6 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_analytics_event_type  ON analytics_events (event_type);
   CREATE INDEX IF NOT EXISTS idx_analytics_session     ON analytics_events (session_id);
   CREATE INDEX IF NOT EXISTS idx_analytics_created_at  ON analytics_events (created_at);
-  CREATE INDEX IF NOT EXISTS idx_analytics_site        ON analytics_events (site);
 
   CREATE TABLE IF NOT EXISTS job_alerts (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -396,6 +395,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_jobs_dedupe_key ON jobs (dedupe_key);
   CREATE INDEX IF NOT EXISTS idx_jobs_scraped_at ON jobs (scraped_at);
   CREATE INDEX IF NOT EXISTS idx_analytics_country ON analytics_events (country);
+  CREATE INDEX IF NOT EXISTS idx_analytics_site ON analytics_events (site);
 `);
 
 // ── JSON field helpers ───────────────────────────────────────────────────

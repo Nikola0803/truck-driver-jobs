@@ -6,7 +6,7 @@ import {
   ResponsiveContainer, Legend,
 } from "recharts";
 import { db } from "@/lib/db";
-import { useActiveSite } from "@/hooks/useActiveSite";
+import { useActiveSite, SITE_DOMAINS } from "@/hooks/useActiveSite";
 
 interface SiteAnalytics {
   days: number;
@@ -221,7 +221,7 @@ export default function AnalyticsPage() {
       <div className="mb-2 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="font-heading text-2xl font-bold text-brand-text">Analytics</h1>
-          <p className="mt-1 text-sm text-brand-text-secondary">Platform performance · truckdriverjobs.co</p>
+          <p className="mt-1 text-sm text-brand-text-secondary">Platform performance · {SITE_DOMAINS[activeSite]}</p>
         </div>
         <Link to="/admin/leads" className="rounded-lg border border-brand-border px-4 py-2 text-xs font-semibold text-brand-text hover:border-brand-orange hover:text-brand-orange">
           All Leads
@@ -326,11 +326,11 @@ export default function AnalyticsPage() {
             <ol className="space-y-3 text-sm text-brand-text-secondary mb-4">
               <li className="flex gap-2">
                 <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-orange text-[10px] font-bold text-white">1</span>
-                Go to <a href="https://search.google.com/search-console" target="_blank" rel="noopener noreferrer" className="text-brand-orange underline">search.google.com/search-console</a> and add <strong>truckdriverjobs.co</strong>
+                Go to <a href="https://search.google.com/search-console" target="_blank" rel="noopener noreferrer" className="text-brand-orange underline">search.google.com/search-console</a> and add <strong>{SITE_DOMAINS[activeSite]}</strong>
               </li>
               <li className="flex gap-2">
                 <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-orange text-[10px] font-bold text-white">2</span>
-                Verify via HTML tag and submit sitemap: <code className="rounded bg-brand-border px-1 text-xs">https://truckdriverjobs.co/sitemap.xml</code>
+                Verify via HTML tag and submit sitemap: <code className="rounded bg-brand-border px-1 text-xs">https://{SITE_DOMAINS[activeSite]}/sitemap.xml</code>
               </li>
               <li className="flex gap-2">
                 <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-brand-orange text-[10px] font-bold text-white">3</span>
@@ -372,7 +372,7 @@ export default function AnalyticsPage() {
             <i className="ri-search-line text-3xl text-brand-text-muted" />
             <p className="mt-3 text-sm font-semibold text-brand-text">Not connected yet</p>
             <p className="mt-1 text-xs text-brand-text-muted max-w-sm mx-auto">
-              Connect Google Search Console to track keywords and pages driving organic traffic to truckdriverjobs.co.
+              Connect Google Search Console to track keywords and pages driving organic traffic to {SITE_DOMAINS[activeSite]}.
             </p>
             <a href="https://search.google.com/search-console" target="_blank" rel="noopener noreferrer"
               className="mt-4 inline-flex items-center gap-2 rounded-lg bg-brand-orange px-5 py-2.5 text-sm font-bold text-white hover:bg-brand-orange-hover">

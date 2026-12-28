@@ -64,6 +64,11 @@ export default function AdminDrivers() {
   const [driverSearch, setDriverSearch] = useState("");
   const [appFilter, setAppFilter] = useState("all");
   const [selectedProfile, setSelectedProfile] = useState<ProfileRow | null>(null);
+  const [editingProfile, setEditingProfile] = useState<ProfileRow | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [selectedApplication, setSelectedApplication] = useState<ApplicationRow | null>(null);
+  const [editingApplication, setEditingApplication] = useState<ApplicationRow | null>(null);
+  const [savingApplication, setSavingApplication] = useState(false);
 
   useEffect(() => {
     fetchData();
@@ -90,6 +95,44 @@ export default function AdminDrivers() {
   };
 
   const getJobById = (jobId: number) => jobs.find((j) => Number(j.id) === jobId);
+
+  const saveProfile = async (updates: Partial<ProfileRow>) => {
+    if (!editingProfile) return;
+    setSavingProfile(true);
+    await db.from("profiles").update(updates).eq("id", editingProfile.id);
+    const updated = { ...editingProfile, ...updates };
+    setProfiles((prev) => prev.map((p) => (p.id === editingProfile.id ? updated : p)));
+    setSavingProfile(false);
+    setEditingProfile(null);
+    setSelectedProfile(null);
+  };
+
+  const deleteProfile = async (id: string) => {
+    if (!confirm("Delete this driver profile? This cannot be undone.")) return;
+    await db.from("profiles").delete().eq("id", id);
+    setProfiles((prev) => prev.filter((p) => p.id !== id));
+    setSelectedProfile(null);
+    setEditingProfile(null);
+  };
+
+  const saveApplication = async (updates: Partial<ApplicationRow>) => {
+    if (!editingApplication) return;
+    setSavingApplication(true);
+    await db.from("applications").update({ ...updates, updated_at: new Date().toISOString() }).eq("id", editingApplication.id);
+    const updated = { ...editingApplication, ...updates, updated_at: new Date().toISOString() };
+    setApplications((prev) => prev.map((a) => (a.id === editingApplication.id ? updated : a)));
+    setSavingApplication(false);
+    setEditingApplication(null);
+    setSelectedApplication(null);
+  };
+
+  const deleteApplication = async (id: number) => {
+    if (!confirm("Delete this application? This cannot be undone.")) return;
+    await db.from("applications").delete().eq("id", id);
+    setApplications((prev) => prev.filter((a) => a.id !== id));
+    setSelectedApplication(null);
+    setEditingApplication(null);
+  };
 
   const filteredDrivers = profiles.filter((p) => {
     const term = driverSearch.toLowerCase();
@@ -470,6 +513,18 @@ export default function AdminDrivers() {
                           <span className={`rounded-full border px-3 py-1 text-xs font-bold uppercase tracking-wide ${statusStyles[app.status] || ""}`}>
                             {statusLabels[app.status] || app.status}
                           </span>
+                          <button
+                            onClick={() => setSelectedApplication(app)}
+                            className="rounded-md border border-brand-border px-2 py-1 text-xs font-semibold text-foreground-600 transition-colors hover:border-primary-400 hover:text-primary-500"
+                          >
+                            View
+                          </button>
+                          <button
+                            onClick={() => deleteApplication(app.id)}
+                            className="rounded-md border border-brand-border px-2 py-1 text-xs font-semibold text-red-500 transition-colors hover:border-red-400"
+                          >
+                            Delete
+                          </button>
                         </div>
                       </div>
                       <div className="mt-3 flex flex-wrap gap-2 border-t border-brand-border pt-3">
@@ -520,7 +575,7 @@ export default function AdminDrivers() {
       )}
 
       {/* Profile Detail Modal */}
-      {selectedProfile && (
+      {selectedProfile && !editingProfile && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
           <div className="w-full max-w-lg rounded-2xl border border-brand-border bg-brand-surface p-6">
             <div className="mb-4 flex items-center justify-between">
@@ -553,7 +608,19 @@ export default function AdminDrivers() {
             </div>
             <div className="mt-5 flex gap-2">
               <button
-                onClick={() => { setSelectedProfile(null); }}
+                onClick={() => deleteProfile(selectedProfile.id)}
+                className="rounded-lg border border-red-200 px-4 py-2 text-sm font-bold text-red-500 transition-colors hover:bg-red-50"
+              >
+                Delete
+              </button>
+              <button
+                onClick={() => setEditingProfile(selectedProfile)}
+                className="flex-1 rounded-lg border border-brand-border px-4 py-2 text-sm font-bold text-foreground-700 transition-colors hover:border-primary-400 hover:text-primary-500"
+              >
+                Edit
+              </button>
+              <button
+                onClick={() => setSelectedProfile(null)}
                 className="flex-1 rounded-lg bg-primary-500 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-primary-600"
               >
                 Close
@@ -562,6 +629,307 @@ export default function AdminDrivers() {
           </div>
         </div>
       )}
+
+      {/* Profile Edit Modal */}
+      {editingProfile && (
+        <ProfileEditModal
+          profile={editingProfile}
+          saving={savingProfile}
+          onCancel={() => setEditingProfile(null)}
+          onSave={saveProfile}
+        />
+      )}
+
+      {/* Application Detail Modal */}
+      {selectedApplication && !editingApplication && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+          <div className="w-full max-w-lg rounded-2xl border border-brand-border bg-brand-surface p-6">
+            <div className="mb-4 flex items-center justify-between">
+              <h3 className="font-heading text-xl font-bold text-foreground-950">Application</h3>
+              <button
+                onClick={() => setSelectedApplication(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-full border border-brand-border text-foreground-500 transition-colors hover:border-primary-400 hover:text-primary-500"
+              >
+                <i className="ri-close-line" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              {[
+                { label: "Job", value: getJobById(selectedApplication.job_id)?.title || `Job #${selectedApplication.job_id}` },
+                { label: "Name", value: selectedApplication.applicant_name || "N/A" },
+                { label: "Phone", value: selectedApplication.applicant_phone || "N/A" },
+                { label: "Email", value: selectedApplication.applicant_email || "N/A" },
+                { label: "CDL", value: selectedApplication.has_cdl ? `Class ${selectedApplication.cdl_class || "N/A"} (${selectedApplication.cdl_state || "N/A"})` : "No CDL" },
+                { label: "Experience", value: selectedApplication.experience || "N/A" },
+                { label: "Endorsements", value: selectedApplication.endorsements?.join(", ") || "N/A" },
+                { label: "Preferred Route", value: selectedApplication.preferred_route || "N/A" },
+                { label: "Equipment", value: selectedApplication.preferred_equipment || "N/A" },
+                { label: "Home Time", value: selectedApplication.home_time_preference || "N/A" },
+                { label: "Min Pay Goal", value: selectedApplication.min_pay_expectation || "N/A" },
+                { label: "Status", value: statusLabels[selectedApplication.status] || selectedApplication.status },
+                { label: "Notes", value: selectedApplication.notes || "N/A" },
+                { label: "Applied", value: new Date(selectedApplication.created_at).toLocaleString() },
+              ].map((item) => (
+                <div key={item.label} className="flex items-center justify-between gap-4 border-b border-brand-border/50 pb-2">
+                  <span className="text-xs font-semibold text-foreground-500 uppercase">{item.label}</span>
+                  <span className="text-right text-sm font-medium text-foreground-950">{item.value}</span>
+                </div>
+              ))}
+            </div>
+            <div className="mt-5 flex gap-2">
+              <button
+                onClick={() => deleteApplication(selectedApplication.id)}
+                className="rounded-lg border border-red-200 px-4 py-2 text-sm font-bold text-red-500 transition-colors hover:bg-red-50"
+              >
+                Delete
+              </button>
+              <button
+                onClick={() => setEditingApplication(selectedApplication)}
+                className="flex-1 rounded-lg border border-brand-border px-4 py-2 text-sm font-bold text-foreground-700 transition-colors hover:border-primary-400 hover:text-primary-500"
+              >
+                Edit
+              </button>
+              <button
+                onClick={() => setSelectedApplication(null)}
+                className="flex-1 rounded-lg bg-primary-500 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-primary-600"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Application Edit Modal */}
+      {editingApplication && (
+        <ApplicationEditModal
+          application={editingApplication}
+          saving={savingApplication}
+          onCancel={() => setEditingApplication(null)}
+          onSave={saveApplication}
+        />
+      )}
+    </div>
+  );
+}
+
+function FormField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div>
+      <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-foreground-500">{label}</label>
+      <input
+        type="text"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full rounded-lg border border-brand-border bg-background-50 px-3 py-2 text-sm text-foreground-950 outline-none focus:border-primary-500"
+      />
+    </div>
+  );
+}
+
+function ProfileEditModal({
+  profile,
+  saving,
+  onCancel,
+  onSave,
+}: {
+  profile: ProfileRow;
+  saving: boolean;
+  onCancel: () => void;
+  onSave: (updates: Partial<ProfileRow>) => void;
+}) {
+  const [fullName, setFullName] = useState(profile.full_name || "");
+  const [phone, setPhone] = useState(profile.phone || "");
+  const [hasCdl, setHasCdl] = useState(profile.has_cdl);
+  const [cdlState, setCdlState] = useState(profile.cdl_state || "");
+  const [experience, setExperience] = useState(profile.experience || "");
+  const [driverType, setDriverType] = useState(profile.driver_type || "");
+  const [preferredRoute, setPreferredRoute] = useState(profile.preferred_route || "");
+  const [preferredEquipment, setPreferredEquipment] = useState(profile.preferred_equipment || "");
+  const [homeTime, setHomeTime] = useState(profile.home_time_preference || "");
+  const [minPay, setMinPay] = useState(profile.min_pay_expectation || "");
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-16">
+      <div className="w-full max-w-xl rounded-2xl border border-brand-border bg-brand-surface">
+        <div className="flex items-center justify-between border-b border-brand-border px-6 py-4">
+          <h2 className="font-heading text-xl font-bold text-foreground-950">Edit Driver Profile</h2>
+          <button
+            onClick={onCancel}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-brand-border text-foreground-500 transition-colors hover:border-primary-400 hover:text-primary-500"
+          >
+            <i className="ri-close-line" />
+          </button>
+        </div>
+        <div className="space-y-4 px-6 py-5">
+          <div className="grid grid-cols-2 gap-4">
+            <FormField label="Name" value={fullName} onChange={setFullName} />
+            <FormField label="Phone" value={phone} onChange={setPhone} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-foreground-500">Has CDL</label>
+              <select
+                value={hasCdl ? "yes" : "no"}
+                onChange={(e) => setHasCdl(e.target.value === "yes")}
+                className="w-full rounded-lg border border-brand-border bg-background-50 px-3 py-2 text-sm text-foreground-950 outline-none focus:border-primary-500"
+              >
+                <option value="no">No</option>
+                <option value="yes">Yes</option>
+              </select>
+            </div>
+            <FormField label="CDL State" value={cdlState} onChange={setCdlState} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <FormField label="Experience" value={experience} onChange={setExperience} />
+            <FormField label="Driver Type" value={driverType} onChange={setDriverType} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <FormField label="Preferred Route" value={preferredRoute} onChange={setPreferredRoute} />
+            <FormField label="Preferred Equipment" value={preferredEquipment} onChange={setPreferredEquipment} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <FormField label="Home Time Preference" value={homeTime} onChange={setHomeTime} />
+            <FormField label="Min Pay Expectation" value={minPay} onChange={setMinPay} />
+          </div>
+        </div>
+        <div className="flex items-center justify-end gap-3 border-t border-brand-border px-6 py-4">
+          <button onClick={onCancel} className="rounded-lg px-4 py-2 text-sm font-semibold text-foreground-600 hover:text-foreground-950">
+            Cancel
+          </button>
+          <button
+            onClick={() =>
+              onSave({
+                full_name: fullName.trim() || null,
+                phone: phone.trim() || null,
+                has_cdl: hasCdl,
+                cdl_state: cdlState.trim() || null,
+                experience: experience.trim() || null,
+                driver_type: driverType.trim() || null,
+                preferred_route: preferredRoute.trim() || null,
+                preferred_equipment: preferredEquipment.trim() || null,
+                home_time_preference: homeTime.trim() || null,
+                min_pay_expectation: minPay.trim() || null,
+              })
+            }
+            disabled={saving}
+            className="rounded-lg bg-primary-500 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-primary-600 disabled:opacity-50"
+          >
+            {saving ? "Saving..." : "Save Changes"}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ApplicationEditModal({
+  application,
+  saving,
+  onCancel,
+  onSave,
+}: {
+  application: ApplicationRow;
+  saving: boolean;
+  onCancel: () => void;
+  onSave: (updates: Partial<ApplicationRow>) => void;
+}) {
+  const [name, setName] = useState(application.applicant_name || "");
+  const [phone, setPhone] = useState(application.applicant_phone || "");
+  const [email, setEmail] = useState(application.applicant_email || "");
+  const [experience, setExperience] = useState(application.experience || "");
+  const [preferredRoute, setPreferredRoute] = useState(application.preferred_route || "");
+  const [preferredEquipment, setPreferredEquipment] = useState(application.preferred_equipment || "");
+  const [homeTime, setHomeTime] = useState(application.home_time_preference || "");
+  const [minPay, setMinPay] = useState(application.min_pay_expectation || "");
+  const [status, setStatus] = useState(application.status);
+  const [notes, setNotes] = useState(application.notes || "");
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-4 pt-16">
+      <div className="w-full max-w-xl rounded-2xl border border-brand-border bg-brand-surface">
+        <div className="flex items-center justify-between border-b border-brand-border px-6 py-4">
+          <h2 className="font-heading text-xl font-bold text-foreground-950">Edit Application</h2>
+          <button
+            onClick={onCancel}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-brand-border text-foreground-500 transition-colors hover:border-primary-400 hover:text-primary-500"
+          >
+            <i className="ri-close-line" />
+          </button>
+        </div>
+        <div className="space-y-4 px-6 py-5">
+          <div className="grid grid-cols-2 gap-4">
+            <FormField label="Name" value={name} onChange={setName} />
+            <FormField label="Phone" value={phone} onChange={setPhone} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <FormField label="Email" value={email} onChange={setEmail} />
+            <FormField label="Experience" value={experience} onChange={setExperience} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <FormField label="Preferred Route" value={preferredRoute} onChange={setPreferredRoute} />
+            <FormField label="Preferred Equipment" value={preferredEquipment} onChange={setPreferredEquipment} />
+          </div>
+          <div className="grid grid-cols-2 gap-4">
+            <FormField label="Home Time Preference" value={homeTime} onChange={setHomeTime} />
+            <FormField label="Min Pay Expectation" value={minPay} onChange={setMinPay} />
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-foreground-500">Status</label>
+            <select
+              value={status}
+              onChange={(e) => setStatus(e.target.value)}
+              className="w-full rounded-lg border border-brand-border bg-background-50 px-3 py-2 text-sm text-foreground-950 outline-none focus:border-primary-500"
+            >
+              {Object.keys(statusLabels).map((s) => (
+                <option key={s} value={s}>{statusLabels[s]}</option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-foreground-500">Notes</label>
+            <textarea
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={3}
+              className="w-full rounded-lg border border-brand-border bg-background-50 px-3 py-2 text-sm text-foreground-950 outline-none focus:border-primary-500"
+            />
+          </div>
+        </div>
+        <div className="flex items-center justify-end gap-3 border-t border-brand-border px-6 py-4">
+          <button onClick={onCancel} className="rounded-lg px-4 py-2 text-sm font-semibold text-foreground-600 hover:text-foreground-950">
+            Cancel
+          </button>
+          <button
+            onClick={() =>
+              onSave({
+                applicant_name: name.trim() || null,
+                applicant_phone: phone.trim() || null,
+                applicant_email: email.trim() || null,
+                experience: experience.trim() || null,
+                preferred_route: preferredRoute.trim() || null,
+                preferred_equipment: preferredEquipment.trim() || null,
+                home_time_preference: homeTime.trim() || null,
+                min_pay_expectation: minPay.trim() || null,
+                status,
+                notes: notes.trim() || null,
+              })
+            }
+            disabled={saving}
+            className="rounded-lg bg-primary-500 px-4 py-2 text-sm font-bold text-white transition-colors hover:bg-primary-600 disabled:opacity-50"
+          >
+            {saving ? "Saving..." : "Save Changes"}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }

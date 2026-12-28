@@ -6,6 +6,7 @@ import {
   ResponsiveContainer, Legend,
 } from "recharts";
 import { db } from "@/lib/db";
+import { useActiveSite } from "@/hooks/useActiveSite";
 
 interface SiteAnalytics {
   days: number;
@@ -124,6 +125,7 @@ function Panel({ title, tabs, activeTab, onTab, rows, total, extraLabel, empty }
 }
 
 export default function AnalyticsPage() {
+  const { site: activeSite } = useActiveSite();
   const [searchParams, setSearchParams] = useSearchParams();
   const days = parseInt(searchParams.get("days") ?? "30", 10);
   const setDays = (d: number) => setSearchParams((prev) => { const n = new URLSearchParams(prev); n.set("days", String(d)); return n; });
@@ -143,11 +145,11 @@ export default function AnalyticsPage() {
   const loadSite = useCallback(async () => {
     setSiteLoading(true);
     try {
-      const res = await fetch(`/api/admin/analytics/site?days=${days}`, { headers: authHeaders });
+      const res = await fetch(`/api/admin/analytics/site?days=${days}&site=${activeSite}`, { headers: authHeaders });
       if (res.ok) setSite(await res.json());
     } catch (e) { console.error(e); }
     finally { setSiteLoading(false); }
-  }, [days]);
+  }, [days, activeSite]);
 
   useEffect(() => { loadSite(); }, [loadSite]);
 

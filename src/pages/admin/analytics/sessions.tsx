@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AnalyticsTabs from "./AnalyticsTabs";
+import { useActiveSite } from "@/hooks/useActiveSite";
 
 interface SessionRow {
   session_id: string;
@@ -29,6 +30,7 @@ function formatRelative(iso: string): string {
 }
 
 export default function AnalyticsSessions() {
+  const { site } = useActiveSite();
   const [searchParams] = useSearchParams();
   const days = parseInt(searchParams.get("days") ?? "30", 10);
   const [sessions, setSessions] = useState<SessionRow[]>([]);
@@ -39,12 +41,12 @@ export default function AnalyticsSessions() {
 
   useEffect(() => {
     setLoading(true);
-    fetch(`/api/admin/analytics/sessions?days=${days}`, { headers: authHeaders })
+    fetch(`/api/admin/analytics/sessions?days=${days}&site=${site}`, { headers: authHeaders })
       .then((r) => r.ok ? r.json() : null)
       .then((d) => { if (d?.sessions) setSessions(d.sessions); })
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, [days]);
+  }, [days, site]);
 
   return (
     <div className="p-6 md:p-8">

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AnalyticsTabs from "./AnalyticsTabs";
+import { useActiveSite } from "@/hooks/useActiveSite";
 
 interface FunnelStep {
   label: string;
@@ -20,6 +21,7 @@ interface FunnelData {
 }
 
 export default function AnalyticsFunnel() {
+  const { site } = useActiveSite();
   const [searchParams] = useSearchParams();
   const days = parseInt(searchParams.get("days") ?? "30", 10);
   const [data, setData] = useState<FunnelData | null>(null);
@@ -30,12 +32,12 @@ export default function AnalyticsFunnel() {
 
   useEffect(() => {
     setLoading(true);
-    fetch(`/api/admin/analytics/funnel?days=${days}`, { headers: authHeaders })
+    fetch(`/api/admin/analytics/funnel?days=${days}&site=${site}`, { headers: authHeaders })
       .then((r) => r.ok ? r.json() : null)
       .then((d) => { if (d) setData(d); })
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, [days]);
+  }, [days, site]);
 
   const steps = data?.steps ?? [];
   const topValue = steps[0]?.value ?? 1;

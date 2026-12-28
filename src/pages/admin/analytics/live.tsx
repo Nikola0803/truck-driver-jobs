@@ -1,5 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import AnalyticsTabs from "./AnalyticsTabs";
+import { useActiveSite } from "@/hooks/useActiveSite";
 
 interface LiveEvent {
   event_type: string;
@@ -36,6 +37,7 @@ function getSource(e: LiveEvent): string {
 }
 
 export default function AnalyticsLive() {
+  const { site } = useActiveSite();
   const [data, setData] = useState<LiveData | null>(null);
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
@@ -46,7 +48,7 @@ export default function AnalyticsLive() {
 
   async function load() {
     try {
-      const res = await fetch("/api/admin/analytics/live", { headers: authHeaders });
+      const res = await fetch(`/api/admin/analytics/live?site=${site}`, { headers: authHeaders });
       if (res.ok) setData(await res.json());
     } catch (e) { console.error(e); }
     finally { setLoading(false); }
@@ -59,7 +61,7 @@ export default function AnalyticsLive() {
       setTick((t) => t + 1);
     }, 15000);
     return () => { if (intervalRef.current) clearInterval(intervalRef.current); };
-  }, []);
+  }, [site]);
 
   const events = data?.recentEvents?.slice(0, 50) ?? [];
 

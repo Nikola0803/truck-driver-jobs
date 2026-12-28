@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { db } from "@/lib/db";
+import { useActiveSite, SITE_LABELS } from "@/hooks/useActiveSite";
 import CampaignFormModal from "./components/CampaignFormModal";
 
 const STATUS_COLORS: Record<string, string> = {
@@ -14,6 +15,7 @@ function money(cents: number) {
 }
 
 export default function OutreachCampaigns() {
+  const { site } = useActiveSite();
   const [campaigns, setCampaigns] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [channelFilter, setChannelFilter] = useState("all");
@@ -22,13 +24,13 @@ export default function OutreachCampaigns() {
 
   const loadCampaigns = () => {
     setLoading(true);
-    db.from("outreach_campaigns").select("*").order("created_at", { ascending: false }).then(({ data }) => {
+    db.from("outreach_campaigns").select("*").eq("site", site).order("created_at", { ascending: false }).then(({ data }) => {
       setCampaigns(data ?? []);
       setLoading(false);
     });
   };
 
-  useEffect(() => { loadCampaigns(); }, []);
+  useEffect(() => { loadCampaigns(); }, [site]);
 
   const handleNew = () => {
     setEditingCampaign(null);
@@ -81,7 +83,7 @@ export default function OutreachCampaigns() {
         <div>
           <h1 className="font-heading text-2xl font-bold text-foreground-950">Ads &amp; Cold Email Outreach</h1>
           <p className="mt-1 text-sm text-foreground-600">
-            {filtered.length} campaigns · {money(totals.spend)} spent · {totals.leads} leads generated
+            {filtered.length} campaigns · {money(totals.spend)} spent · {totals.leads} leads generated · {SITE_LABELS[site]}
           </p>
         </div>
         <button
@@ -167,7 +169,7 @@ export default function OutreachCampaigns() {
       </div>
 
       {showForm && (
-        <CampaignFormModal campaign={editingCampaign} onClose={handleFormClose} onSave={handleFormSave} />
+        <CampaignFormModal campaign={editingCampaign} site={site} onClose={handleFormClose} onSave={handleFormSave} />
       )}
     </div>
   );

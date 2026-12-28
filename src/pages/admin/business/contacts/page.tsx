@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { db } from "@/lib/db";
+import { useActiveSite, SITE_LABELS } from "@/hooks/useActiveSite";
 import ContactFormModal from "./components/ContactFormModal";
 
 const TYPE_LABELS: Record<string, string> = {
@@ -18,6 +19,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 export default function BusinessContacts() {
+  const { site } = useActiveSite();
   const [contacts, setContacts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [typeFilter, setTypeFilter] = useState("all");
@@ -27,13 +29,13 @@ export default function BusinessContacts() {
 
   const loadContacts = () => {
     setLoading(true);
-    db.from("business_contacts").select("*").order("created_at", { ascending: false }).then(({ data }) => {
+    db.from("business_contacts").select("*").eq("site", site).order("created_at", { ascending: false }).then(({ data }) => {
       setContacts(data ?? []);
       setLoading(false);
     });
   };
 
-  useEffect(() => { loadContacts(); }, []);
+  useEffect(() => { loadContacts(); }, [site]);
 
   const handleNew = () => {
     setEditingContact(null);
@@ -87,7 +89,7 @@ export default function BusinessContacts() {
         <div>
           <h1 className="font-heading text-2xl font-bold text-foreground-950">Business Contacts</h1>
           <p className="mt-1 text-sm text-foreground-600">
-            {contacts.length} enquiries, support requests, press and partner contacts — separate from driver leads.
+            {contacts.length} enquiries, support requests, press and partner contacts for {SITE_LABELS[site]} — separate from driver leads.
           </p>
         </div>
         <button
@@ -178,7 +180,7 @@ export default function BusinessContacts() {
       </div>
 
       {showForm && (
-        <ContactFormModal contact={editingContact} onClose={handleFormClose} onSave={handleFormSave} />
+        <ContactFormModal contact={editingContact} site={site} onClose={handleFormClose} onSave={handleFormSave} />
       )}
     </div>
   );

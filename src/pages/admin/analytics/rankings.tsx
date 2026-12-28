@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AnalyticsTabs from "./AnalyticsTabs";
+import { useActiveSite } from "@/hooks/useActiveSite";
 
 interface GscRow {
   keys: string[];
@@ -11,11 +12,9 @@ interface GscRow {
 }
 
 export default function AnalyticsRankings() {
+  const { site } = useActiveSite();
   const [searchParams] = useSearchParams();
   const days = parseInt(searchParams.get("days") ?? "28", 10);
-  // Set by the workspace switcher once more than one site reports into this
-  // admin — selects which GSC property (GSC_SITE_URL_<SITE>) to query.
-  const site = searchParams.get("site");
   const [rows, setRows] = useState<GscRow[]>([]);
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);

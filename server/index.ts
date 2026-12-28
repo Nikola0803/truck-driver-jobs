@@ -290,6 +290,15 @@ app.post("/api/rpc/generate-content", async (c) => {
 
 // Anyone may read these. Everything else needs a login, and most of it needs admin.
 const PUBLIC_TABLES = new Set(["jobs", "blog_posts", "service_providers"]);
+// Sites this admin tracks analytics/business data for. "tdj" is
+// truckdriverjobs.co (this codebase); "eld" is the separate Sentry/ELD
+// marketing site (Nikola0803/eld), which has no backend of its own and
+// posts here across origins (CORS is open, see `cors()` above).
+const TRACKED_SITES = new Set(["tdj", "eld"]);
+function parseSite(raw: string | undefined | null): string {
+  return raw && TRACKED_SITES.has(raw) ? raw : "tdj";
+}
+
 const ALLOWED_TABLES = new Set([
   "jobs", "profiles", "saved_jobs", "applications",
   "campaigns", "content_templates", "recruitment_groups",
@@ -547,92 +556,110 @@ app.get("/api/admin/analytics/site", (c) => {
   const daysParam = parseInt(c.req.query("days") ?? "30", 10);
   const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
   const since = `datetime('now', '-${days} days')`;
+  const site = parseSite(c.req.query("site"));
 
   const totals = db.prepare(
     `SELECT
        COUNT(*) as pageviews,
        COUNT(DISTINCT session_id) as visitors
      FROM analytics_events
-     WHERE event_type = 'pageview' AND created_at >= ${since}`
-  ).get() as { pageviews: number; visitors: number };
+     WHERE event_type = 'pageview' AND created_at >= ${since} AND site = ?`
+  ).get(site) as { pageviews: number; visitors: number };
 
   const byDay = db.prepare(
     `SELECT date(created_at) as day,
             COUNT(*) as pageviews,
             COUNT(DISTINCT session_id) as visitors
      FROM analytics_events
-     WHERE event_type = 'pageview' AND created_at >= ${since}
+     WHERE event_type = 'pageview' AND created_at >= ${since} AND site = ?
      GROUP BY day ORDER BY day ASC`
-  ).all();
+  ).all(site);
 
   const topPages = db.prepare(
     `SELECT path, COUNT(*) as views, COUNT(DISTINCT session_id) as visitors
      FROM analytics_events
-     WHERE event_type = 'pageview' AND created_at >= ${since} AND path IS NOT NULL
+     WHERE event_type = 'pageview' AND created_at >= ${since} AND path IS NOT NULL AND site = ?
      GROUP BY path ORDER BY views DESC LIMIT 15`
-  ).all();
+  ).all(site);
 
   const topReferrers = db.prepare(
     `SELECT referrer_domain, COUNT(*) as visits
      FROM analytics_events
      WHERE event_type = 'pageview' AND created_at >= ${since}
-       AND referrer_domain IS NOT NULL AND referrer_domain != ''
+       AND referrer_domain IS NOT NULL AND referrer_domain != '' AND site = ?
      GROUP BY referrer_domain ORDER BY visits DESC LIMIT 15`
-  ).all();
+  ).all(site);
 
   const directCount = db.prepare(
     `SELECT COUNT(*) as c FROM analytics_events
      WHERE event_type = 'pageview' AND created_at >= ${since}
-       AND (referrer IS NULL OR referrer = '')`
-  ).get() as { c: number };
+       AND (referrer IS NULL OR referrer = '') AND site = ?`
+  ).get(site) as { c: number };
 
   const utmSources = db.prepare(
     `SELECT utm_source, COUNT(*) as visits
      FROM analytics_events
      WHERE event_type = 'pageview' AND created_at >= ${since}
-       AND utm_source IS NOT NULL AND utm_source != ''
+       AND utm_source IS NOT NULL AND utm_source != '' AND site = ?
      GROUP BY utm_source ORDER BY visits DESC LIMIT 10`
-  ).all();
+  ).all(site);
 
   const utmCampaigns = db.prepare(
     `SELECT utm_campaign, COUNT(*) as visits
      FROM analytics_events
      WHERE event_type = 'pageview' AND created_at >= ${since}
-       AND utm_campaign IS NOT NULL AND utm_campaign != ''
+       AND utm_campaign IS NOT NULL AND utm_campaign != '' AND site = ?
      GROUP BY utm_campaign ORDER BY visits DESC LIMIT 10`
-  ).all();
+  ).all(site);
 
-  const leadsByDay = db.prepare(
-    `SELECT date(created_at) as day, COUNT(*) as leads
-     FROM leads WHERE created_at >= ${since}
-     GROUP BY day ORDER BY day ASC`
-  ).all();
+  // "leads" and "jobs" are truckdriverjobs.co's driver-recruitment tables —
+  // they have no site column because they only ever belong to tdj. For the
+  // eld workspace, the equivalent "leads" are business_contacts rows.
+  const leadsByDay = site === "tdj"
+    ? db.prepare(
+        `SELECT date(created_at) as day, COUNT(*) as leads
+         FROM leads WHERE created_at >= ${since}
+         GROUP BY day ORDER BY day ASC`
+      ).all()
+    : db.prepare(
+        `SELECT date(created_at) as day, COUNT(*) as leads
+         FROM business_contacts WHERE created_at >= ${since} AND site = ?
+         GROUP BY day ORDER BY day ASC`
+      ).all(site);
 
-  const leadTotals = db.prepare(
-    `SELECT COUNT(*) as total FROM leads WHERE created_at >= ${since}`
-  ).get() as { total: number };
+  const leadTotals = site === "tdj"
+    ? (db.prepare(`SELECT COUNT(*) as total FROM leads WHERE created_at >= ${since}`).get() as { total: number })
+    : (db.prepare(`SELECT COUNT(*) as total FROM business_contacts WHERE created_at >= ${since} AND site = ?`).get(site) as { total: number });
 
-  const jobViewsByPath = db.prepare(
-    `SELECT path, COUNT(*) as views
-     FROM analytics_events
-     WHERE event_type = 'pageview' AND path LIKE '/jobs/%' AND created_at >= ${since}
-     GROUP BY path ORDER BY views DESC LIMIT 10`
-  ).all();
+  const jobViewsByPath = site === "tdj"
+    ? db.prepare(
+        `SELECT path, COUNT(*) as views
+         FROM analytics_events
+         WHERE event_type = 'pageview' AND path LIKE '/jobs/%' AND created_at >= ${since} AND site = ?
+         GROUP BY path ORDER BY views DESC LIMIT 10`
+      ).all(site)
+    : [];
 
-  const categoryStats = db.prepare(
-    `SELECT category, COUNT(*) as count FROM jobs WHERE status = 'active' AND category IS NOT NULL
-     GROUP BY category ORDER BY count DESC`
-  ).all();
+  const categoryStats = site === "tdj"
+    ? db.prepare(
+        `SELECT category, COUNT(*) as count FROM jobs WHERE status = 'active' AND category IS NOT NULL
+         GROUP BY category ORDER BY count DESC`
+      ).all()
+    : [];
 
-  const cdlClassStats = db.prepare(
-    `SELECT cdl_class, COUNT(*) as count FROM jobs WHERE status = 'active' AND cdl_class IS NOT NULL
-     GROUP BY cdl_class ORDER BY count DESC`
-  ).all();
+  const cdlClassStats = site === "tdj"
+    ? db.prepare(
+        `SELECT cdl_class, COUNT(*) as count FROM jobs WHERE status = 'active' AND cdl_class IS NOT NULL
+         GROUP BY cdl_class ORDER BY count DESC`
+      ).all()
+    : [];
 
-  const leadCdlStats = db.prepare(
-    `SELECT cdl_class, COUNT(*) as count FROM leads WHERE created_at >= ${since}
-     GROUP BY cdl_class ORDER BY count DESC`
-  ).all();
+  const leadCdlStats = site === "tdj"
+    ? db.prepare(
+        `SELECT cdl_class, COUNT(*) as count FROM leads WHERE created_at >= ${since}
+         GROUP BY cdl_class ORDER BY count DESC`
+      ).all()
+    : [];
 
   return c.json({
     days,
@@ -656,32 +683,33 @@ app.get("/api/admin/analytics/site", (c) => {
 /** GET /api/admin/analytics/live — real-time active sessions + recent events */
 app.get("/api/admin/analytics/live", (c) => {
   const denied = requireAdmin(c); if (denied) return denied;
+  const site = parseSite(c.req.query("site"));
 
   const activeRow = db.prepare(
-    `SELECT COUNT(DISTINCT session_id) as active FROM analytics_events WHERE created_at >= datetime('now', '-5 minutes')`
-  ).get() as { active: number };
+    `SELECT COUNT(DISTINCT session_id) as active FROM analytics_events WHERE created_at >= datetime('now', '-5 minutes') AND site = ?`
+  ).get(site) as { active: number };
 
   const recentEvents = db.prepare(
     `SELECT event_type, session_id, path, referrer_domain, utm_source, user_agent, created_at
      FROM analytics_events
-     WHERE created_at >= datetime('now', '-30 minutes')
+     WHERE created_at >= datetime('now', '-30 minutes') AND site = ?
      ORDER BY created_at DESC LIMIT 100`
-  ).all();
+  ).all(site);
 
   const byPage = db.prepare(
     `SELECT path, COUNT(DISTINCT session_id) as viewers
      FROM analytics_events
-     WHERE created_at >= datetime('now', '-5 minutes') AND path IS NOT NULL
+     WHERE created_at >= datetime('now', '-5 minutes') AND path IS NOT NULL AND site = ?
      GROUP BY path ORDER BY viewers DESC LIMIT 10`
-  ).all();
+  ).all(site);
 
   const bySource = db.prepare(
     `SELECT COALESCE(NULLIF(utm_source,''), NULLIF(referrer_domain,''), 'Direct') as source,
             COUNT(DISTINCT session_id) as viewers
      FROM analytics_events
-     WHERE created_at >= datetime('now', '-5 minutes')
+     WHERE created_at >= datetime('now', '-5 minutes') AND site = ?
      GROUP BY source ORDER BY viewers DESC LIMIT 10`
-  ).all();
+  ).all(site);
 
   return c.json({ activeSessions: activeRow.active ?? 0, recentEvents, byPage, bySource });
 });
@@ -693,6 +721,7 @@ app.get("/api/admin/analytics/sources", (c) => {
   const daysParam = parseInt(c.req.query("days") ?? "30", 10);
   const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
   const since = `datetime('now', '-${days} days')`;
+  const site = parseSite(c.req.query("site"));
 
   const VALID_DIMS = new Set(["referrer_domain", "utm_source", "utm_medium", "utm_campaign"]);
   const dimParam = c.req.query("dim") ?? "referrer_domain";
@@ -706,9 +735,9 @@ app.get("/api/admin/analytics/sources", (c) => {
             COUNT(DISTINCT CASE WHEN path LIKE '/jobs/%' AND path != '/jobs' THEN session_id END) as job_viewers
      FROM analytics_events
      WHERE event_type = 'pageview' AND created_at >= ${since}
-       AND ${dim} IS NOT NULL AND ${dim} != ''
+       AND ${dim} IS NOT NULL AND ${dim} != '' AND site = ?
      GROUP BY key ORDER BY visitors DESC LIMIT 50`
-  ).all();
+  ).all(site);
 
   return c.json({ dim, rows });
 });
@@ -720,39 +749,48 @@ app.get("/api/admin/analytics/funnel", (c) => {
   const daysParam = parseInt(c.req.query("days") ?? "30", 10);
   const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
   const since = `datetime('now', '-${days} days')`;
+  const site = parseSite(c.req.query("site"));
 
   const visitedRow = db.prepare(
-    `SELECT COUNT(DISTINCT session_id) as visited FROM analytics_events WHERE created_at >= ${since}`
-  ).get() as { visited: number };
+    `SELECT COUNT(DISTINCT session_id) as visited FROM analytics_events WHERE created_at >= ${since} AND site = ?`
+  ).get(site) as { visited: number };
 
   const jobViewedRow = db.prepare(
     `SELECT COUNT(DISTINCT session_id) as job_viewed
      FROM analytics_events
-     WHERE path LIKE '/jobs/%' AND path != '/jobs' AND created_at >= ${since}`
-  ).get() as { job_viewed: number };
+     WHERE path LIKE '/jobs/%' AND path != '/jobs' AND created_at >= ${since} AND site = ?`
+  ).get(site) as { job_viewed: number };
 
-  const leadsRow = db.prepare(
-    `SELECT COUNT(*) as leads FROM leads WHERE created_at >= ${since}`
-  ).get() as { leads: number };
-
-  const appliedRow = db.prepare(
-    `SELECT COUNT(*) as applied FROM applications WHERE created_at >= ${since}`
-  ).get() as { applied: number };
-
-  const steps = [
-    { label: "Visited site", value: visitedRow.visited ?? 0 },
-    { label: "Viewed a job", value: jobViewedRow.job_viewed ?? 0 },
-    { label: "Submitted lead", value: leadsRow.leads ?? 0 },
-    { label: "Quick applied", value: appliedRow.applied ?? 0 },
-  ];
+  // "leads" and "applications" are tdj's driver-recruitment tables — they
+  // have no site column. For eld, "submitted lead" is a business_contacts
+  // row, and there's no Quick Apply equivalent, so that step is dropped.
+  const steps = site === "tdj"
+    ? (() => {
+        const leadsRow = db.prepare(`SELECT COUNT(*) as leads FROM leads WHERE created_at >= ${since}`).get() as { leads: number };
+        const appliedRow = db.prepare(`SELECT COUNT(*) as applied FROM applications WHERE created_at >= ${since}`).get() as { applied: number };
+        return [
+          { label: "Visited site", value: visitedRow.visited ?? 0 },
+          { label: "Viewed a job", value: jobViewedRow.job_viewed ?? 0 },
+          { label: "Submitted lead", value: leadsRow.leads ?? 0 },
+          { label: "Quick applied", value: appliedRow.applied ?? 0 },
+        ];
+      })()
+    : (() => {
+        const contactsRow = db.prepare(`SELECT COUNT(*) as leads FROM business_contacts WHERE created_at >= ${since} AND site = ?`).get(site) as { leads: number };
+        return [
+          { label: "Visited site", value: visitedRow.visited ?? 0 },
+          { label: "Viewed a page", value: jobViewedRow.job_viewed ?? 0 },
+          { label: "Submitted contact", value: contactsRow.leads ?? 0 },
+        ];
+      })();
 
   const byChannel = db.prepare(
     `SELECT COALESCE(NULLIF(utm_source,''), NULLIF(referrer_domain,''), 'Direct') as channel,
             COUNT(DISTINCT session_id) as visited,
             COUNT(DISTINCT CASE WHEN path LIKE '/jobs/%' AND path != '/jobs' THEN session_id END) as jobViewed
-     FROM analytics_events WHERE created_at >= ${since}
+     FROM analytics_events WHERE created_at >= ${since} AND site = ?
      GROUP BY channel ORDER BY visited DESC LIMIT 10`
-  ).all().map((r: any) => ({ ...r, leads: 0 }));
+  ).all(site).map((r: any) => ({ ...r, leads: 0 }));
 
   return c.json({ steps, byChannel });
 });
@@ -845,6 +883,7 @@ app.get("/api/admin/analytics/sessions", (c) => {
   const daysParam = parseInt(c.req.query("days") ?? "30", 10);
   const days = Number.isFinite(daysParam) && daysParam > 0 ? daysParam : 30;
   const since = `datetime('now', '-${days} days')`;
+  const site = parseSite(c.req.query("site"));
 
   const sessions = db.prepare(
     `SELECT session_id,
@@ -856,10 +895,10 @@ app.get("/api/admin/analytics/sessions", (c) => {
             MAX(utm_source) as utm_source,
             MAX(user_agent) as user_agent
      FROM analytics_events
-     WHERE created_at >= ${since} AND session_id IS NOT NULL
+     WHERE created_at >= ${since} AND session_id IS NOT NULL AND site = ?
      GROUP BY session_id
      ORDER BY last_seen DESC LIMIT 200`
-  ).all();
+  ).all(site);
 
   return c.json({ sessions });
 });
@@ -1031,6 +1070,42 @@ app.get("/api/service-requests/public", (c) => {
     LIMIT 100
   `).all();
   return c.json(rows);
+});
+
+/**
+ * POST /api/business/contact — public, unauthenticated enquiry capture for
+ * any tracked site's contact form (currently the eld/Sentry marketing site,
+ * which has no backend of its own). Writes straight into business_contacts
+ * so it shows up in the admin's Business > Enquiries tab, same as tdj's own
+ * enquiries, scoped by `site`.
+ */
+app.post("/api/business/contact", async (c) => {
+  const body = await c.req.json().catch(() => ({} as any));
+  const {
+    name, email, phone, company,
+    type = "enquiry", channel = "website", message,
+    site: rawSite = "tdj",
+  } = body || {};
+
+  if (!name || (!email && !phone)) {
+    return c.json({ message: "Name and either email or phone are required" }, 400);
+  }
+
+  const site = parseSite(rawSite);
+  const now = new Date().toISOString();
+  const info = db.prepare(`
+    INSERT INTO business_contacts (name, email, phone, company, type, channel, status, message, site, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, 'new', ?, ?, ?, ?)
+  `).run(name, email ?? null, phone ?? null, company ?? null, type, channel, message ?? null, site, now, now);
+
+  notifyAdmin(
+    `📬 New ${site} enquiry: ${name}`,
+    `${[email, phone].filter(Boolean).join(" · ")}${company ? ` · ${company}` : ""}\n${message ?? ""}\n\nIn admin → Business → Enquiries.`,
+    "default",
+    "envelope",
+  ).catch(() => {});
+
+  return c.json({ ok: true, id: info.lastInsertRowid });
 });
 
 /** POST /api/match — score jobs against driver profile, save lead, return matches with AI reasons */

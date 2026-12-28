@@ -167,9 +167,20 @@ export default function AnalyticsPage() {
   const [chartMetric, setChartMetric] = useState<ChartMetric>("visitors");
   const [sourceTab, setSourceTab] = useState<SourceTab>("referrer");
   const [pageTab, setPageTab] = useState<PageTab>("all");
-  const [gscUrl, setGscUrl] = useState(() => { try { return localStorage.getItem("gsc_property_url") || ""; } catch { return ""; } });
+  // Keyed per site — this is just a saved shortcut link to each property's
+  // own GSC dashboard, but one shared key meant switching workspaces still
+  // showed whichever site's link was saved last (e.g. Sentry/ELD pointing
+  // at truckdriverjobs.co's real GSC property).
+  const gscUrlKey = `gsc_property_url_${activeSite}`;
+  const [gscUrl, setGscUrl] = useState(() => { try { return localStorage.getItem(`gsc_property_url_${activeSite}`) || ""; } catch { return ""; } });
   const [gscInput, setGscInput] = useState("");
   const [showGscSetup, setShowGscSetup] = useState(false);
+
+  useEffect(() => {
+    try { setGscUrl(localStorage.getItem(gscUrlKey) || ""); } catch { setGscUrl(""); }
+    setShowGscSetup(false);
+    setGscInput("");
+  }, [gscUrlKey]);
 
   const token = typeof window !== "undefined" ? localStorage.getItem("tdj_token") : null;
   const authHeaders = token ? { Authorization: `Bearer ${token}` } : {} as Record<string, string>;
@@ -254,7 +265,7 @@ export default function AnalyticsPage() {
   const saveGscUrl = () => {
     const url = gscInput.trim();
     if (!url) return;
-    try { localStorage.setItem("gsc_property_url", url); } catch {}
+    try { localStorage.setItem(gscUrlKey, url); } catch {}
     setGscUrl(url); setGscInput(""); setShowGscSetup(false);
   };
 

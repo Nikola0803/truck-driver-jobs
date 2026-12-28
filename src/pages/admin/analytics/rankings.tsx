@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AnalyticsTabs from "./AnalyticsTabs";
-import { useActiveSite } from "@/hooks/useActiveSite";
+import { useActiveSite, SITE_DOMAINS, type ActiveSite } from "@/hooks/useActiveSite";
 
 interface GscRow {
   keys: string[];
@@ -44,7 +44,7 @@ export default function AnalyticsRankings() {
     <div className="p-6 md:p-8">
       <div className="mb-2">
         <h1 className="font-heading text-2xl font-bold text-brand-text">Analytics</h1>
-        <p className="mt-1 text-sm text-brand-text-secondary">Platform performance · truckdriverjobs.co</p>
+        <p className="mt-1 text-sm text-brand-text-secondary">Platform performance · {SITE_DOMAINS[site]}</p>
       </div>
 
       <AnalyticsTabs />
@@ -54,12 +54,12 @@ export default function AnalyticsRankings() {
           <div className="h-6 w-6 animate-spin rounded-full border-2 border-brand-border border-t-brand-orange" />
         </div>
       ) : configured === false ? (
-        <SetupGuide />
+        <SetupGuide site={site} />
       ) : error ? (
         <div className="rounded-xl border border-red-200 bg-red-50 p-6">
           <p className="text-sm font-semibold text-red-700">GSC API Error</p>
           <p className="mt-1 text-xs text-red-600">{error}</p>
-          <SetupGuide compact />
+          <SetupGuide site={site} compact />
         </div>
       ) : (
         <KeywordTable rows={rows} days={days} />
@@ -157,13 +157,15 @@ function KeywordTable({ rows, days }: { rows: GscRow[]; days: number }) {
   );
 }
 
-function SetupGuide({ compact = false }: { compact?: boolean }) {
+function SetupGuide({ site, compact = false }: { site: ActiveSite; compact?: boolean }) {
+  const envVar = site === "tdj" ? "GSC_SITE_URL" : `GSC_SITE_URL_${site.toUpperCase()}`;
+  const domain = SITE_DOMAINS[site];
   return (
     <div className={`rounded-xl border border-dashed border-brand-border bg-brand-surface ${compact ? "mt-4 p-4" : "p-8"}`}>
       {!compact && (
         <div className="mb-6 text-center">
           <i className="ri-search-eye-line text-4xl text-brand-orange" />
-          <h3 className="mt-3 text-base font-bold text-brand-text">Connect Google Search Console</h3>
+          <h3 className="mt-3 text-base font-bold text-brand-text">Connect Google Search Console · {domain}</h3>
           <p className="mt-1 text-sm text-brand-text-muted max-w-sm mx-auto">
             See the exact queries driving organic traffic — keywords, positions, clicks, CTR.
           </p>
@@ -172,8 +174,8 @@ function SetupGuide({ compact = false }: { compact?: boolean }) {
       <ol className="space-y-4 text-sm text-brand-text-secondary">
         {[
           { n: 1, text: <>Go to <a href="https://console.cloud.google.com" target="_blank" rel="noopener noreferrer" className="text-brand-orange underline">console.cloud.google.com</a> → Create a project → Enable <strong>Search Console API</strong></> },
-          { n: 2, text: <>Create a <strong>Service Account</strong> → Download the JSON key file → Copy the entire JSON content</> },
-          { n: 3, text: <>In <a href="https://search.google.com/search-console" target="_blank" rel="noopener noreferrer" className="text-brand-orange underline">Google Search Console</a>, go to Settings → Users and permissions → Add the service account email with <strong>Full</strong> access</> },
+          { n: 2, text: <>Create a <strong>Service Account</strong> → Download the JSON key file → Copy the entire JSON content (the same key works for both sites — only the site URL below changes)</> },
+          { n: 3, text: <>In <a href="https://search.google.com/search-console" target="_blank" rel="noopener noreferrer" className="text-brand-orange underline">Google Search Console</a>, open the <strong>{domain}</strong> property → Settings → Users and permissions → Add the service account email with <strong>Full</strong> access</> },
           { n: 4, text: <>On the VPS, add to <code className="rounded bg-brand-border px-1 font-mono text-[11px]">/var/www/truck-driver-jobs/server/.env</code>:</> },
         ].map((step) => (
           <li key={step.n} className="flex gap-3">
@@ -183,8 +185,8 @@ function SetupGuide({ compact = false }: { compact?: boolean }) {
         ))}
       </ol>
       <pre className="mt-4 rounded-lg bg-brand-bg border border-brand-border p-3 text-[11px] font-mono text-brand-text overflow-x-auto">{`GSC_KEY_JSON='{"type":"service_account","project_id":"...","private_key":"...","client_email":"...@....iam.gserviceaccount.com",...}'
-GSC_SITE_URL=https://truckdriverjobs.co/`}</pre>
-      <p className="mt-3 text-xs text-brand-text-muted">Then restart the server: <code className="rounded bg-brand-border px-1 font-mono">pm2 restart truck-driver-jobs</code></p>
+${envVar}=https://${domain}/`}</pre>
+      <p className="mt-3 text-xs text-brand-text-muted">Then restart the server: <code className="rounded bg-brand-border px-1 font-mono">pm2 restart truck-driver-jobs --update-env</code></p>
     </div>
   );
 }

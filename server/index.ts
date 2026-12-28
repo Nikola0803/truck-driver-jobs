@@ -1057,12 +1057,16 @@ app.get("/api/admin/analytics/gsc", async (c) => {
 
   // One GCP service account (GSC_KEY_JSON) can be granted access to more
   // than one Search Console property, so only the property URL needs to
-  // vary per site: ?site=eld reads GSC_SITE_URL_ELD, falling back to the
-  // unsuffixed GSC_SITE_URL for 'tdj' or when no per-site var is set.
+  // vary per site: ?site=eld reads GSC_SITE_URL_ELD. The unsuffixed
+  // GSC_SITE_URL is truckdriverjobs.co's own property and must never be
+  // used as a fallback for another site — if GSC_SITE_URL_ELD isn't set,
+  // Sentry/ELD's Rankings tab must show "not configured", not
+  // truckdriverjobs.co's real search data under the wrong workspace.
   const keyJson = process.env.GSC_KEY_JSON;
   const site = c.req.query("site");
-  const siteSuffix = site && site !== "tdj" && site !== "all" ? `_${site.toUpperCase()}` : "";
-  const siteUrl = (siteSuffix && process.env[`GSC_SITE_URL${siteSuffix}`]) || process.env.GSC_SITE_URL;
+  const siteUrl = !site || site === "tdj" || site === "all"
+    ? process.env.GSC_SITE_URL
+    : process.env[`GSC_SITE_URL_${site.toUpperCase()}`];
 
   if (!keyJson || !siteUrl) {
     return c.json({ configured: false, rows: [] });

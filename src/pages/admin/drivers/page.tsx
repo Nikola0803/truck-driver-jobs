@@ -475,7 +475,7 @@ export default function AdminDrivers() {
                   const applicantHomeTime = app.home_time_preference || driver?.home_time_preference;
                   const applicantMinPay = app.min_pay_expectation || driver?.min_pay_expectation;
                   const infoChips = [
-                    applicantCdl === undefined ? null : applicantCdl ? `CDL ${applicantCdlClass ? `Class ${applicantCdlClass}` : "Yes"}` : "No CDL",
+                    applicantCdl == null ? "CDL: Unknown" : applicantCdl ? `CDL ${applicantCdlClass ? `Class ${applicantCdlClass}` : "Yes"}` : "No CDL",
                     applicantExperience,
                     ...(applicantEndorsements ?? []),
                     applicantRoute,
@@ -659,7 +659,7 @@ export default function AdminDrivers() {
                 { label: "Name", value: selectedApplication.applicant_name || "N/A" },
                 { label: "Phone", value: selectedApplication.applicant_phone || "N/A" },
                 { label: "Email", value: selectedApplication.applicant_email || "N/A" },
-                { label: "CDL", value: selectedApplication.has_cdl ? `Class ${selectedApplication.cdl_class || "N/A"} (${selectedApplication.cdl_state || "N/A"})` : "No CDL" },
+                { label: "CDL", value: selectedApplication.has_cdl == null ? "Unknown (not asked)" : selectedApplication.has_cdl ? `Class ${selectedApplication.cdl_class || "N/A"} (${selectedApplication.cdl_state || "N/A"})` : "No CDL" },
                 { label: "Experience", value: selectedApplication.experience || "N/A" },
                 { label: "Endorsements", value: selectedApplication.endorsements?.join(", ") || "N/A" },
                 { label: "Preferred Route", value: selectedApplication.preferred_route || "N/A" },

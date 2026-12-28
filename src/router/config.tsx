@@ -33,6 +33,8 @@ const AnalyticsSources = lazy(() => import("../pages/admin/analytics/sources"));
 const AnalyticsFunnel = lazy(() => import("../pages/admin/analytics/funnel"));
 const AnalyticsSessions = lazy(() => import("../pages/admin/analytics/sessions"));
 const AnalyticsRankings = lazy(() => import("../pages/admin/analytics/rankings"));
+const AnalyticsGoals = lazy(() => import("../pages/admin/analytics/goals"));
+const AnalyticsMap = lazy(() => import("../pages/admin/analytics/map"));
 const BlogManager = lazy(() => import("../pages/admin/blog/page"));
 const SeoPages = lazy(() => import("../pages/admin/seo/page"));
 const AdminJobs = lazy(() => import("../pages/admin/jobs/page"));
@@ -40,6 +42,8 @@ const ScraperPage = lazy(() => import("../pages/admin/scraper/page"));
 const AdminLeads = lazy(() => import("../pages/admin/leads/page"));
 const AdminUsers = lazy(() => import("../pages/admin/users/page"));
 const DirectoryManager = lazy(() => import("../pages/admin/directory/page"));
+const BusinessContacts = lazy(() => import("../pages/admin/business/contacts/page"));
+const OutreachCampaigns = lazy(() => import("../pages/admin/business/outreach/page"));
 
 function AdminFallback() {
   return (
@@ -106,6 +110,8 @@ const routes: RouteObject[] = [
       { path: "analytics/funnel", element: withSuspense(<AnalyticsFunnel />) },
       { path: "analytics/sessions", element: withSuspense(<AnalyticsSessions />) },
       { path: "analytics/rankings", element: withSuspense(<AnalyticsRankings />) },
+      { path: "analytics/goals", element: withSuspense(<AnalyticsGoals />) },
+      { path: "analytics/map", element: withSuspense(<AnalyticsMap />) },
       { path: "jobs", element: withSuspense(<AdminJobs />) },
       { path: "blog", element: withSuspense(<BlogManager />) },
       { path: "directory", element: withSuspense(<DirectoryManager />) },
@@ -113,6 +119,8 @@ const routes: RouteObject[] = [
       { path: "scraper", element: withSuspense(<ScraperPage />) },
       { path: "leads", element: withSuspense(<AdminLeads />) },
       { path: "users", element: withSuspense(<AdminUsers />) },
+      { path: "business/contacts", element: withSuspense(<BusinessContacts />) },
+      { path: "business/outreach", element: withSuspense(<OutreachCampaigns />) },
     ],
   },
   {

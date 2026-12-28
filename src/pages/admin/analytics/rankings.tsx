@@ -13,6 +13,9 @@ interface GscRow {
 export default function AnalyticsRankings() {
   const [searchParams] = useSearchParams();
   const days = parseInt(searchParams.get("days") ?? "28", 10);
+  // Set by the workspace switcher once more than one site reports into this
+  // admin — selects which GSC property (GSC_SITE_URL_<SITE>) to query.
+  const site = searchParams.get("site");
   const [rows, setRows] = useState<GscRow[]>([]);
   const [configured, setConfigured] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -24,7 +27,9 @@ export default function AnalyticsRankings() {
   useEffect(() => {
     setLoading(true);
     setError(null);
-    fetch(`/api/admin/analytics/gsc?days=${days}`, { headers: authHeaders })
+    const params = new URLSearchParams({ days: String(days) });
+    if (site) params.set("site", site);
+    fetch(`/api/admin/analytics/gsc?${params}`, { headers: authHeaders })
       .then((r) => r.ok ? r.json() : null)
       .then((d) => {
         if (!d) return;
@@ -34,7 +39,7 @@ export default function AnalyticsRankings() {
       })
       .catch(() => setError("Request failed"))
       .finally(() => setLoading(false));
-  }, [days]);
+  }, [days, site]);
 
   return (
     <div className="p-6 md:p-8">

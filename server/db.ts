@@ -278,6 +278,56 @@ db.exec(`
   );
 
   CREATE INDEX IF NOT EXISTS idx_service_requests_status ON service_requests (status);
+
+  -- Business CRM: enquiries/support/press/partner contacts, separate from the
+  -- driver-recruitment "leads" table above. "site" is forward-looking — it
+  -- lets this same table serve more than one property once other sites are
+  -- wired into this admin; for now every row is 'tdj'.
+  CREATE TABLE IF NOT EXISTS business_contacts (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT NOT NULL,
+    email        TEXT,
+    phone        TEXT,
+    company      TEXT,
+    type         TEXT DEFAULT 'enquiry',
+    channel      TEXT,
+    status       TEXT DEFAULT 'new',
+    message      TEXT,
+    notes        TEXT,
+    site         TEXT DEFAULT 'tdj',
+    created_at   TEXT DEFAULT (datetime('now')),
+    updated_at   TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_business_contacts_status ON business_contacts (status);
+  CREATE INDEX IF NOT EXISTS idx_business_contacts_type   ON business_contacts (type);
+  CREATE INDEX IF NOT EXISTS idx_business_contacts_site   ON business_contacts (site);
+
+  -- Ad spend + cold email campaign tracking. Rollup counters (sent/replies/
+  -- leads/spend) are updated by hand for now; per-send event logging can be
+  -- added later if we wire up a sending provider.
+  CREATE TABLE IF NOT EXISTS outreach_campaigns (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    name           TEXT NOT NULL,
+    channel        TEXT NOT NULL,
+    platform       TEXT,
+    status         TEXT DEFAULT 'draft',
+    budget_cents   INTEGER DEFAULT 0,
+    spend_cents    INTEGER DEFAULT 0,
+    sent_count     INTEGER DEFAULT 0,
+    reply_count    INTEGER DEFAULT 0,
+    lead_count     INTEGER DEFAULT 0,
+    started_at     TEXT,
+    ended_at       TEXT,
+    notes          TEXT,
+    site           TEXT DEFAULT 'tdj',
+    created_at     TEXT DEFAULT (datetime('now')),
+    updated_at     TEXT DEFAULT (datetime('now'))
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_outreach_campaigns_channel ON outreach_campaigns (channel);
+  CREATE INDEX IF NOT EXISTS idx_outreach_campaigns_status  ON outreach_campaigns (status);
+  CREATE INDEX IF NOT EXISTS idx_outreach_campaigns_site    ON outreach_campaigns (site);
 `);
 
 // ── Migrations: add columns that may not exist yet ──────────────────────
@@ -317,6 +367,18 @@ const migrations = [
   `ALTER TABLE profiles ADD COLUMN min_pay_expectation TEXT`,
   `ALTER TABLE jobs ADD COLUMN category TEXT`,
   `ALTER TABLE jobs ADD COLUMN cdl_class TEXT`,
+  // Visitor geography for the analytics Map tab. Looked up locally from the
+  // request IP via geoip-lite (no outbound call, no third-party service) and
+  // written once at ingest time in /api/track — the raw IP itself is never
+  // stored.
+  `ALTER TABLE analytics_events ADD COLUMN country TEXT`,
+  `ALTER TABLE analytics_events ADD COLUMN region TEXT`,
+  `ALTER TABLE analytics_events ADD COLUMN city TEXT`,
+  // Forward-looking, like business_contacts.site / outreach_campaigns.site:
+  // lets Goals/Map (and this table generally) be filtered per-property once
+  // more than one site reports into this admin. Every existing + default row
+  // is 'tdj'.
+  `ALTER TABLE analytics_events ADD COLUMN site TEXT DEFAULT 'tdj'`,
 ];
 
 for (const sql of migrations) {
@@ -331,6 +393,8 @@ for (const sql of migrations) {
 db.exec(`
   CREATE INDEX IF NOT EXISTS idx_jobs_dedupe_key ON jobs (dedupe_key);
   CREATE INDEX IF NOT EXISTS idx_jobs_scraped_at ON jobs (scraped_at);
+  CREATE INDEX IF NOT EXISTS idx_analytics_country ON analytics_events (country);
+  CREATE INDEX IF NOT EXISTS idx_analytics_site    ON analytics_events (site);
 `);
 
 // ── JSON field helpers ───────────────────────────────────────────────────

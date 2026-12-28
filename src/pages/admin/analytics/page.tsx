@@ -7,6 +7,7 @@ import {
 } from "recharts";
 import { db } from "@/lib/db";
 import { useActiveSite, SITE_DOMAINS } from "@/hooks/useActiveSite";
+import { isAnalyticsOptedOut, setAnalyticsOptOut } from "@/lib/analytics";
 
 interface SiteAnalytics {
   days: number;
@@ -129,6 +130,33 @@ function Panel({ title, tabs, activeTab, onTab, rows, total, extraLabel, empty }
   );
 }
 
+/**
+ * Admins are already excluded from analytics on every device for as long as
+ * they're signed in (see useAuth.tsx / setAdminExcluded). This toggle covers
+ * the gap that login can't: the *same browser* when signed out. It has to be
+ * set per browser/device, and per site — fleetsentry.co has its own identical
+ * toggle since it has no login to key off of at all.
+ */
+function ExcludeThisBrowser() {
+  const [optedOut, setOptedOut] = useState(() => isAnalyticsOptedOut());
+
+  return (
+    <button
+      type="button"
+      onClick={() => { const next = !optedOut; setAnalyticsOptOut(next); setOptedOut(next); }}
+      title="Stop counting visits from this browser even when you're signed out. Only applies to this one browser/device — set it on each device you use."
+      className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
+        optedOut
+          ? "border-green-500 text-green-600"
+          : "border-brand-border text-brand-text-muted hover:border-brand-orange hover:text-brand-orange"
+      }`}
+    >
+      <i className={optedOut ? "ri-eye-off-line mr-1" : "ri-eye-line mr-1"} />
+      {optedOut ? "This browser is excluded" : "Exclude this browser"}
+    </button>
+  );
+}
+
 export default function AnalyticsPage() {
   const { site: activeSite } = useActiveSite();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -245,9 +273,12 @@ export default function AnalyticsPage() {
           <h1 className="font-heading text-2xl font-bold text-brand-text">Analytics</h1>
           <p className="mt-1 text-sm text-brand-text-secondary">Platform performance · {SITE_DOMAINS[activeSite]}</p>
         </div>
-        <Link to="/admin/leads" className="rounded-lg border border-brand-border px-4 py-2 text-xs font-semibold text-brand-text hover:border-brand-orange hover:text-brand-orange">
-          All Leads
-        </Link>
+        <div className="flex items-center gap-3">
+          <ExcludeThisBrowser />
+          <Link to="/admin/leads" className="rounded-lg border border-brand-border px-4 py-2 text-xs font-semibold text-brand-text hover:border-brand-orange hover:text-brand-orange">
+            All Leads
+          </Link>
+        </div>
       </div>
 
       <AnalyticsTabs />

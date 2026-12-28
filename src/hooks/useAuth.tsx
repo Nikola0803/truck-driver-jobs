@@ -1,5 +1,6 @@
 import { createContext, useContext, useState, useEffect, type ReactNode } from "react";
 import { db, type LocalUser } from "@/lib/db";
+import { setAdminExcluded } from "@/lib/analytics";
 
 // Re-export LocalUser as User so any code that imports `User` keeps working
 export type User = LocalUser;
@@ -111,6 +112,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Use profile if loaded, fall back to is_admin embedded in the stored user object
   const isAdmin = profile?.is_admin ?? user?.is_admin ?? false;
+
+  // Keep the analytics tracker's module-level flag in sync — an admin's own
+  // browsing should never count toward site analytics, on any page, for as
+  // long as they're signed in.
+  useEffect(() => {
+    setAdminExcluded(isAdmin);
+    return () => setAdminExcluded(false);
+  }, [isAdmin]);
 
   return (
     <AuthContext.Provider value={{ user, profile, isAdmin, loading, signIn, signUp, signOut, refreshProfile }}>

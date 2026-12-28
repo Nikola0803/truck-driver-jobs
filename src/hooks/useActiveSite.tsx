@@ -12,6 +12,11 @@ export const SITE_LABELS: Record<ActiveSite, string> = {
   eld: "Sentry / ELD",
 };
 
+export const SITE_DOMAINS: Record<ActiveSite, string> = {
+  tdj: "truckdriverjobs.co",
+  eld: "fleetsentry.co",
+};
+
 const STORAGE_KEY = "tdj_admin_active_site";
 
 interface ActiveSiteContextType {

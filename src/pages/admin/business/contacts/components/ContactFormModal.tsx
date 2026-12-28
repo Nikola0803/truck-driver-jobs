@@ -1,7 +1,77 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 
 const TYPES = ["enquiry", "support", "press", "partner", "advertiser"];
 const STATUSES = ["new", "in_progress", "resolved", "archived"];
+
+interface VisitEvent {
+  event_type: string;
+  path: string | null;
+  referrer_domain: string | null;
+  utm_source: string | null;
+  utm_medium: string | null;
+  utm_campaign: string | null;
+  created_at: string;
+}
+
+interface VisitHistory {
+  sessionId: string | null;
+  firstVisit: VisitEvent | null;
+  events: VisitEvent[];
+}
+
+function VisitHistoryPanel({ contactId }: { contactId: number }) {
+  const [history, setHistory] = useState<VisitHistory | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    const token = typeof window !== "undefined" ? localStorage.getItem("tdj_token") : null;
+    const headers = token ? { Authorization: `Bearer ${token}` } : {};
+    fetch(`/api/admin/business/contacts/${contactId}/visits`, { headers })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setHistory(d))
+      .catch(() => setHistory(null))
+      .finally(() => setLoading(false));
+  }, [contactId]);
+
+  if (loading) {
+    return <div className="h-16 animate-pulse rounded-lg bg-background-50" />;
+  }
+
+  if (!history?.sessionId) {
+    return (
+      <p className="rounded-lg bg-background-50 px-3 py-2 text-xs text-foreground-500">
+        No browsing history linked to this enquiry — it was either added manually or submitted before this tracking existed.
+      </p>
+    );
+  }
+
+  const fv = history.firstVisit;
+
+  return (
+    <div className="space-y-3">
+      {fv && (
+        <div className="rounded-lg bg-background-50 px-3 py-2">
+          <p className="text-[10px] font-bold uppercase tracking-wider text-foreground-500">First visit came from</p>
+          <p className="mt-0.5 text-xs text-foreground-800">
+            {fv.utm_source
+              ? `${fv.utm_source}${fv.utm_medium ? ` / ${fv.utm_medium}` : ""}${fv.utm_campaign ? ` — campaign "${fv.utm_campaign}"` : ""}`
+              : fv.referrer_domain
+                ? `Referral from ${fv.referrer_domain}`
+                : "Direct (no referrer or campaign)"}
+          </p>
+        </div>
+      )}
+      <div className="max-h-48 overflow-y-auto rounded-lg border border-brand-border">
+        {history.events.map((e, i) => (
+          <div key={i} className="flex items-center justify-between border-b border-brand-border/50 px-3 py-1.5 text-xs last:border-0">
+            <span className="font-mono text-foreground-700">{e.path || e.event_type}</span>
+            <span className="text-foreground-400">{new Date(e.created_at).toLocaleString()}</span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 interface ContactFormProps {
   contact?: any;
@@ -167,6 +237,13 @@ export default function ContactFormModal({ contact, site, onClose, onSave }: Con
               className="w-full rounded-lg border border-brand-border bg-background-50 px-3 py-2 text-sm text-foreground-950 outline-none focus:border-primary-500"
             />
           </div>
+
+          {isEdit && (
+            <div>
+              <label className="mb-1 block text-xs font-bold uppercase tracking-wider text-foreground-500">Visit History</label>
+              <VisitHistoryPanel contactId={contact.id} />
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-end gap-3 border-t border-brand-border px-6 py-4">

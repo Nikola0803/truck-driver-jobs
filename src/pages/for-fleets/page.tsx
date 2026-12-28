@@ -131,29 +131,31 @@ export default function ForFleets() {
       }
     });
 
-    // Best-effort capture into the admin's Business > Enquiries tab. Same-origin,
-    // never blocks or fails the actual Readdy Forms submission below.
-    fetch("/api/business/contact", {
+    // Readdy Forms is a secondary, best-effort copy — never blocks or fails the
+    // submission below. It's fired but not awaited for the success/error state.
+    fetch("https://readdy.ai/api/form/d852gc1n2eikjpjtqhu0", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name: formData.get("contact_name"),
-        email: formData.get("email"),
-        phone: formData.get("phone"),
-        company: formData.get("company_name"),
-        type: "employer_lead",
-        channel: "website",
-        site: "tdj",
-        message: formData.get("notes") || undefined,
-      }),
-      keepalive: true,
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: params.toString(),
     }).catch(() => {});
 
+    // Our own admin (Business > Enquiries) is the primary, reliable record of this
+    // lead, so success/error state is based on it, not on the third-party Readdy
+    // copy above.
     try {
-      const res = await fetch("https://readdy.ai/api/form/d852gc1n2eikjpjtqhu0", {
+      const res = await fetch("/api/business/contact", {
         method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: params.toString(),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: formData.get("contact_name"),
+          email: formData.get("email"),
+          phone: formData.get("phone"),
+          company: formData.get("company_name"),
+          type: "employer_lead",
+          channel: "website",
+          site: "tdj",
+          message: formData.get("notes") || undefined,
+        }),
       });
 
       if (res.ok) {

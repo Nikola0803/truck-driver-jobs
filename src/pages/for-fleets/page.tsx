@@ -621,8 +621,9 @@ export default function ForFleets() {
                   Got the drivers. Worried about HOS violations and a DOT audit?
                 </h3>
                 <p className="mt-1 max-w-xl text-sm text-brand-text-secondary">
-                  Fleet Sentry monitors your fleet's Hours of Service 24/7, scrubs logbooks daily, and preps you
-                  for DOT audits — so a hiring push does not turn into a compliance headache.
+                  Fleet Sentry is a compliance service that works inside the ELD system you already run — no
+                  hardware swap. 24/7 Hours of Service monitoring, daily logbook scrubbing, and DOT audit prep,
+                  so a hiring push does not turn into a compliance headache.
                 </p>
               </div>
             </div>

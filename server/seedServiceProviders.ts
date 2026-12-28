@@ -23,6 +23,7 @@ const PROVIDERS = [
   { name: "Pilot Flying J", category: "Fuel Cards", description: "Nationwide truck stop network with fleet fuel cards, discounts, and driver amenities.", website_url: "https://www.pilotflyingj.com", city: "Knoxville", state: "TN", featured: 1 },
   { name: "EFS (Electronic Funds Source)", category: "Fuel Cards", description: "Fleet fuel cards, factoring, and payment solutions for trucking companies.", website_url: "https://www.efsllc.com", city: "Tulsa", state: "OK", featured: 0 },
   { name: "HireRight", category: "Background Checks & Drug Testing", description: "DOT-compliant background checks, drug & alcohol testing, and driver qualification file management.", website_url: "https://www.hireright.com", city: "Nashville", state: "TN", featured: 0 },
+  { name: "Fleet Sentry", category: "Safety & Compliance Training", description: "Outsourced compliance service that works inside the ELD system you already run (no hardware swap) — 24/7 HOS monitoring, daily logbook scrubbing, and DOT audit preparation.", website_url: "https://fleetsentry.co?utm_source=truckdriverjobs&utm_medium=directory&utm_campaign=directory-listing", city: "", state: "", featured: 1 },
 ];
 
 const insert = db.prepare(`

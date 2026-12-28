@@ -4,6 +4,7 @@ import Footer from "@/components/feature/Footer";
 import SeoHead from "@/components/feature/SeoHead";
 import { db } from "@/lib/db";
 import SITE_URL from "@/lib/siteUrl";
+import { track } from "@/lib/analytics";
 import ServiceRequestModal from "./components/ServiceRequestModal";
 
 interface OpenRequest {
@@ -227,6 +228,7 @@ export default function Directory() {
                         href={p.website_url}
                         target="_blank"
                         rel="noopener noreferrer sponsored"
+                        onClick={() => track("directory_provider_click", { provider_id: p.id, provider: p.name, category: p.category })}
                         className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-brand-orange hover:underline"
                       >
                         Visit website <i className="ri-arrow-right-up-line" />

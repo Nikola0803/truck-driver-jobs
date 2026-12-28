@@ -4,6 +4,7 @@ import Navbar from "@/components/feature/Navbar";
 import Footer from "@/components/feature/Footer";
 import SeoHead from "@/components/feature/SeoHead";
 import SITE_URL from "@/lib/siteUrl";
+import { track } from "@/lib/analytics";
 
 const EQUIPMENT_OPTIONS = [
   "Dry Van",
@@ -604,6 +605,39 @@ export default function ForFleets() {
                 <p className="mt-2 text-sm leading-relaxed text-brand-text-secondary">{s.text}</p>
               </div>
             ))}
+          </div>
+        </div>
+      </section>
+
+      {/* PARTNER PROMO — Fleet Sentry (DOT/ELD compliance) */}
+      <section className="px-6 py-10 md:px-10">
+        <div className="mx-auto max-w-7xl">
+          <div className="flex flex-col items-center gap-6 rounded-2xl border border-brand-border bg-brand-surface p-6 md:flex-row md:justify-between md:p-8">
+            <div className="flex items-start gap-4">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-brand-orange-light">
+                <i className="ri-shield-check-line text-xl text-brand-orange" />
+              </div>
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wider text-brand-orange">Partner Spotlight</p>
+                <h3 className="font-heading mt-1 text-lg font-bold text-brand-text md:text-xl">
+                  Got the drivers. Worried about HOS violations and a DOT audit?
+                </h3>
+                <p className="mt-1 max-w-xl text-sm text-brand-text-secondary">
+                  Fleet Sentry is a compliance service that works inside the ELD system you already run — no
+                  hardware swap. 24/7 Hours of Service monitoring, daily logbook scrubbing, and DOT audit prep,
+                  so a hiring push does not turn into a compliance headache.
+                </p>
+              </div>
+            </div>
+            <a
+              href="https://fleetsentry.co?utm_source=truckdriverjobs&utm_medium=referral&utm_campaign=for-fleets"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => track("fleet_sentry_promo_click", { placement: "for-fleets" })}
+              className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-xl border border-brand-orange px-6 py-3 text-sm font-bold text-brand-orange transition-colors hover:bg-brand-orange hover:text-white"
+            >
+              See Fleet Sentry <i className="ri-arrow-right-up-line" />
+            </a>
           </div>
         </div>
       </section>

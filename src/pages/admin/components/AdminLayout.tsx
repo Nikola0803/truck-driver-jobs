@@ -11,7 +11,9 @@ function SiteScopedRedirect({ children }: { children: ReactNode }) {
   const { site } = useActiveSite();
   const location = useLocation();
 
-  if (site === "eld" && TDJ_ONLY_ADMIN_PATHS.some((path) => location.pathname === path || location.pathname.startsWith(`${path}/`))) {
+  if (site === "eld" && TDJ_ONLY_ADMIN_PATHS.some((path) =>
+    path === "/admin" ? location.pathname === path : (location.pathname === path || location.pathname.startsWith(`${path}/`))
+  )) {
     return <Navigate to="/admin/business/contacts" replace />;
   }
 

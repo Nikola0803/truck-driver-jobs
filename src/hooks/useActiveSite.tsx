@@ -22,6 +22,9 @@ export const SITE_DOMAINS: Record<ActiveSite, string> = {
 // there. Kept here, next to the sidebar's own filtering, so a direct link
 // to one of these while Sentry/ELD is active redirects somewhere sensible
 // instead of showing tdj's data under the wrong workspace.
+// "/admin" (the dashboard index) matches only itself, exactly — it is not a
+// prefix of the other routes below, unlike every other entry here, which
+// also covers its own sub-routes (e.g. "/admin/campaigns/:id").
 export const TDJ_ONLY_ADMIN_PATHS = [
   "/admin", "/admin/leads", "/admin/campaigns", "/admin/groups", "/admin/queue",
   "/admin/drivers", "/admin/jobs", "/admin/scraper", "/admin/directory",

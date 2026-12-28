@@ -224,6 +224,19 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_analytics_session     ON analytics_events (session_id);
   CREATE INDEX IF NOT EXISTS idx_analytics_created_at  ON analytics_events (created_at);
 
+  -- IPs seen on an authenticated admin request, refreshed on every one (see
+  -- requireAdmin in server/index.ts) so this always reflects wherever an
+  -- admin is currently signed in from. Used only to exclude matching visits
+  -- from analytics (see excluded_reason below) — never exposed through the
+  -- generic /api/:table API (not in ALLOWED_TABLES) or any response body.
+  -- Not the same thing as storing a visitor's IP: this table only ever
+  -- holds IPs an admin session itself was seen on.
+  CREATE TABLE IF NOT EXISTS admin_ips (
+    ip        TEXT PRIMARY KEY,
+    last_seen TEXT DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_admin_ips_last_seen ON admin_ips (last_seen);
+
   CREATE TABLE IF NOT EXISTS job_alerts (
     id               INTEGER PRIMARY KEY AUTOINCREMENT,
     email            TEXT NOT NULL,
@@ -386,12 +399,15 @@ const migrations = [
   // actually browsed — not just the form they filled in. Null for contacts
   // added manually in the admin, or submitted before this column existed.
   `ALTER TABLE business_contacts ADD COLUMN session_id TEXT`,
-  // Flagged at ingest time in /api/track from the request's user-agent (see
-  // BOT_UA_PATTERN there) — catches known crawlers and headless/automated
-  // browsers (including our own Playwright test runs). Rows are kept, never
-  // deleted, just excluded from the admin's read-side aggregates by default,
-  // since no user-agent check catches every bot.
-  `ALTER TABLE analytics_events ADD COLUMN is_bot INTEGER DEFAULT 0`,
+  // Set at ingest time in /api/track to 'bot' (user-agent matched
+  // BOT_UA_PATTERN — known crawlers/headless/automation tooling) or
+  // 'admin_ip' (request IP matched the admin_ips ignore list), else left
+  // NULL. Rows are kept, never deleted, just excluded from the admin's
+  // read-side aggregates (WHERE excluded_reason IS NULL) by default — since
+  // neither check catches everything (a UA can be spoofed; an admin IP
+  // match only covers devices on the same network the admin last signed in
+  // from).
+  `ALTER TABLE analytics_events ADD COLUMN excluded_reason TEXT`,
 ];
 
 for (const sql of migrations) {
@@ -410,7 +426,7 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_analytics_site ON analytics_events (site);
   CREATE INDEX IF NOT EXISTS idx_business_contacts_session_id ON business_contacts (session_id);
   CREATE INDEX IF NOT EXISTS idx_analytics_session_id ON analytics_events (session_id);
-  CREATE INDEX IF NOT EXISTS idx_analytics_is_bot ON analytics_events (is_bot);
+  CREATE INDEX IF NOT EXISTS idx_analytics_excluded_reason ON analytics_events (excluded_reason);
 `);
 
 // ── JSON field helpers ───────────────────────────────────────────────────

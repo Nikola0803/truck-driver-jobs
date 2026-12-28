@@ -107,11 +107,33 @@ function requireAuth(c: any) {
   if (!(c as any).user) return c.json({ message: "Unauthorized" }, 401);
   return null;
 }
+
+// nginx sets x-real-ip in production; x-forwarded-for is a fallback for
+// other setups. Neither is present in local dev.
+function getClientIp(c: any): string | null {
+  return c.req.header("x-real-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
+}
+
+const upsertAdminIp = db.prepare(
+  `INSERT INTO admin_ips (ip, last_seen) VALUES (?, datetime('now'))
+   ON CONFLICT(ip) DO UPDATE SET last_seen = datetime('now')`
+);
+
 function requireAdmin(c: any) {
   const user = (c as any).user;
   if (!user) return c.json({ message: "Unauthorized" }, 401);
   const row = db.prepare("SELECT is_admin FROM profiles WHERE id = ?").get(user.sub) as any;
   if (!row?.is_admin) return c.json({ message: "Forbidden" }, 403);
+
+  // Every authenticated admin request refreshes this IP's last_seen, so the
+  // ignore list in /api/track below always reflects wherever Nik is
+  // currently signed in from — and a stale entry (he hasn't been signed in
+  // from that IP in a while) ages out on its own, see ADMIN_IP_TTL. This is
+  // never exposed through the generic /api/:table API (admin_ips isn't in
+  // ALLOWED_TABLES) or returned to any client.
+  const ip = getClientIp(c);
+  if (ip) { try { upsertAdminIp.run(ip); } catch { /* best-effort */ } }
+
   return null;
 }
 
@@ -492,8 +514,19 @@ app.get("/api/health", (c) => {
 // user-agent check, not a guarantee: it won't catch a bot that spoofs a
 // normal browser UA, so some automated traffic will still get through.
 // Flagged rows are kept (never deleted) and just excluded from the admin's
-// read-side aggregates by default — see is_bot in server/db.ts.
+// read-side aggregates by default — see excluded_reason in server/db.ts.
 const BOT_UA_PATTERN = /bot|crawl|spider|slurp|headless|phantom|playwright|puppeteer|selenium|lighthouse|pingdom|uptimerobot|facebookexternalhit|bingpreview|ahrefsbot|semrushbot|mj12bot|dotbot|curl\/|wget\/|python-requests|go-http-client|axios\/|node-fetch/i;
+
+// How long an admin's IP keeps being excluded after we last saw them signed
+// in from it (see requireAdmin's upsertAdminIp above) — a browsing session
+// today still excludes that IP a month from now even if Nik doesn't open
+// /admin again for a while, but a long-stale entry (he moved, changed ISPs,
+// that was a coffee shop) eventually stops matching on its own rather than
+// silently excluding whoever has that IP next.
+const ADMIN_IP_TTL_DAYS = 30;
+const isKnownAdminIp = db.prepare(
+  `SELECT 1 FROM admin_ips WHERE ip = ? AND last_seen >= datetime('now', '-${ADMIN_IP_TTL_DAYS} days')`
+);
 
 /** POST /api/track — public, unauthenticated site-wide analytics event capture (pageviews, clicks, etc.) */
 app.post("/api/track", async (c) => {
@@ -522,10 +555,12 @@ app.post("/api/track", async (c) => {
   // Geo is looked up locally (geoip-lite ships its own offline database —
   // no outbound call, no third-party service sees visitor IPs) and only the
   // resolved country/region/city are persisted; the IP itself is never
-  // stored. nginx sets X-Real-IP in production; X-Forwarded-For is a
-  // fallback for other setups. Neither is present in local dev, so geo is
-  // just null there.
-  const clientIp = c.req.header("x-real-ip") ?? c.req.header("x-forwarded-for")?.split(",")[0]?.trim() ?? null;
+  // stored on the row. nginx sets X-Real-IP in production; X-Forwarded-For
+  // is a fallback for other setups. Neither is present in local dev, so geo
+  // is just null there. The IP is used below only to check it against the
+  // admin_ips ignore list (also never stored on the row) — not persisted
+  // anywhere alongside this visit.
+  const clientIp = getClientIp(c);
   let country: string | null = null, region: string | null = null, city: string | null = null;
   if (clientIp) {
     try {
@@ -544,15 +579,24 @@ app.post("/api/track", async (c) => {
   // privileged. Non-string/empty values fall back to 'tdj' rather than
   // letting bad data create a stray workspace.
   const siteTag = typeof site === "string" && site.trim() ? site.trim().slice(0, 32) : "tdj";
-  const isBot = user_agent ? BOT_UA_PATTERN.test(user_agent) : false;
+
+  // Checked in this order because an admin-IP match is a hard exclusion
+  // (it's Nik, browsing from wherever he was last signed in from) — no
+  // point also labeling it "bot". Doesn't catch a phone on mobile data (a
+  // different IP than his wifi) or a signed-out device on an IPv6 network
+  // (each device typically gets its own IPv6, unlike a shared IPv4) — the
+  // ?tdj_optout= opt-out in src/lib/analytics.ts covers those instead.
+  const excludedReason: "admin_ip" | "bot" | null = clientIp && isKnownAdminIp.get(clientIp)
+    ? "admin_ip"
+    : (user_agent && BOT_UA_PATTERN.test(user_agent) ? "bot" : null);
 
   db.prepare(
-    `INSERT INTO analytics_events (event_type, session_id, path, referrer, referrer_domain, utm_source, utm_medium, utm_campaign, user_agent, metadata, country, region, city, site, is_bot)
+    `INSERT INTO analytics_events (event_type, session_id, path, referrer, referrer_domain, utm_source, utm_medium, utm_campaign, user_agent, metadata, country, region, city, site, excluded_reason)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     event_type, session_id, path, referrer, referrer_domain,
     utm_source, utm_medium, utm_campaign, user_agent, JSON.stringify(metadata ?? {}),
-    country, region, city, siteTag, isBot ? 1 : 0
+    country, region, city, siteTag, excludedReason
   );
 
   return c.json({ ok: true });
@@ -577,7 +621,7 @@ app.get("/api/admin/analytics/site", (c) => {
        COUNT(*) as pageviews,
        COUNT(DISTINCT session_id) as visitors
      FROM analytics_events
-     WHERE event_type = 'pageview' AND created_at >= ${since} AND site = ? AND is_bot = 0`
+     WHERE event_type = 'pageview' AND created_at >= ${since} AND site = ? AND excluded_reason IS NULL`
   ).get(site) as { pageviews: number; visitors: number };
 
   const prevTotals = db.prepare(
@@ -585,7 +629,7 @@ app.get("/api/admin/analytics/site", (c) => {
        COUNT(*) as pageviews,
        COUNT(DISTINCT session_id) as visitors
      FROM analytics_events
-     WHERE event_type = 'pageview' AND created_at >= ${prevSince} AND created_at < ${prevUntil} AND site = ? AND is_bot = 0`
+     WHERE event_type = 'pageview' AND created_at >= ${prevSince} AND created_at < ${prevUntil} AND site = ? AND excluded_reason IS NULL`
   ).get(site) as { pageviews: number; visitors: number };
 
   const byDay = db.prepare(
@@ -593,7 +637,7 @@ app.get("/api/admin/analytics/site", (c) => {
             COUNT(*) as pageviews,
             COUNT(DISTINCT session_id) as visitors
      FROM analytics_events
-     WHERE event_type = 'pageview' AND created_at >= ${since} AND site = ? AND is_bot = 0
+     WHERE event_type = 'pageview' AND created_at >= ${since} AND site = ? AND excluded_reason IS NULL
      GROUP BY day ORDER BY day ASC`
   ).all(site);
 
@@ -606,14 +650,14 @@ app.get("/api/admin/analytics/site", (c) => {
             COUNT(*) as pageviews,
             COUNT(DISTINCT session_id) as visitors
      FROM analytics_events
-     WHERE event_type = 'pageview' AND created_at >= ${prevSince} AND created_at < ${prevUntil} AND site = ? AND is_bot = 0
+     WHERE event_type = 'pageview' AND created_at >= ${prevSince} AND created_at < ${prevUntil} AND site = ? AND excluded_reason IS NULL
      GROUP BY offset ORDER BY offset ASC`
   ).all(site);
 
   const topPages = db.prepare(
     `SELECT path, COUNT(*) as views, COUNT(DISTINCT session_id) as visitors
      FROM analytics_events
-     WHERE event_type = 'pageview' AND created_at >= ${since} AND path IS NOT NULL AND site = ? AND is_bot = 0
+     WHERE event_type = 'pageview' AND created_at >= ${since} AND path IS NOT NULL AND site = ? AND excluded_reason IS NULL
      GROUP BY path ORDER BY views DESC LIMIT 15`
   ).all(site);
 
@@ -621,21 +665,21 @@ app.get("/api/admin/analytics/site", (c) => {
     `SELECT referrer_domain, COUNT(*) as visits
      FROM analytics_events
      WHERE event_type = 'pageview' AND created_at >= ${since}
-       AND referrer_domain IS NOT NULL AND referrer_domain != '' AND site = ? AND is_bot = 0
+       AND referrer_domain IS NOT NULL AND referrer_domain != '' AND site = ? AND excluded_reason IS NULL
      GROUP BY referrer_domain ORDER BY visits DESC LIMIT 15`
   ).all(site);
 
   const directCount = db.prepare(
     `SELECT COUNT(*) as c FROM analytics_events
      WHERE event_type = 'pageview' AND created_at >= ${since}
-       AND (referrer IS NULL OR referrer = '') AND site = ? AND is_bot = 0`
+       AND (referrer IS NULL OR referrer = '') AND site = ? AND excluded_reason IS NULL`
   ).get(site) as { c: number };
 
   const utmSources = db.prepare(
     `SELECT utm_source, COUNT(*) as visits
      FROM analytics_events
      WHERE event_type = 'pageview' AND created_at >= ${since}
-       AND utm_source IS NOT NULL AND utm_source != '' AND site = ? AND is_bot = 0
+       AND utm_source IS NOT NULL AND utm_source != '' AND site = ? AND excluded_reason IS NULL
      GROUP BY utm_source ORDER BY visits DESC LIMIT 10`
   ).all(site);
 
@@ -643,7 +687,7 @@ app.get("/api/admin/analytics/site", (c) => {
     `SELECT utm_campaign, COUNT(*) as visits
      FROM analytics_events
      WHERE event_type = 'pageview' AND created_at >= ${since}
-       AND utm_campaign IS NOT NULL AND utm_campaign != '' AND site = ? AND is_bot = 0
+       AND utm_campaign IS NOT NULL AND utm_campaign != '' AND site = ? AND excluded_reason IS NULL
      GROUP BY utm_campaign ORDER BY visits DESC LIMIT 10`
   ).all(site);
 
@@ -687,7 +731,7 @@ app.get("/api/admin/analytics/site", (c) => {
     ? db.prepare(
         `SELECT path, COUNT(*) as views
          FROM analytics_events
-         WHERE event_type = 'pageview' AND path LIKE '/jobs/%' AND created_at >= ${since} AND site = ? AND is_bot = 0
+         WHERE event_type = 'pageview' AND path LIKE '/jobs/%' AND created_at >= ${since} AND site = ? AND excluded_reason IS NULL
          GROUP BY path ORDER BY views DESC LIMIT 10`
       ).all(site)
     : [];
@@ -743,20 +787,20 @@ app.get("/api/admin/analytics/live", (c) => {
   const site = parseSite(c.req.query("site"));
 
   const activeRow = db.prepare(
-    `SELECT COUNT(DISTINCT session_id) as active FROM analytics_events WHERE created_at >= datetime('now', '-5 minutes') AND site = ? AND is_bot = 0`
+    `SELECT COUNT(DISTINCT session_id) as active FROM analytics_events WHERE created_at >= datetime('now', '-5 minutes') AND site = ? AND excluded_reason IS NULL`
   ).get(site) as { active: number };
 
   const recentEvents = db.prepare(
     `SELECT event_type, session_id, path, referrer_domain, utm_source, user_agent, created_at
      FROM analytics_events
-     WHERE created_at >= datetime('now', '-30 minutes') AND site = ? AND is_bot = 0
+     WHERE created_at >= datetime('now', '-30 minutes') AND site = ? AND excluded_reason IS NULL
      ORDER BY created_at DESC LIMIT 100`
   ).all(site);
 
   const byPage = db.prepare(
     `SELECT path, COUNT(DISTINCT session_id) as viewers
      FROM analytics_events
-     WHERE created_at >= datetime('now', '-5 minutes') AND path IS NOT NULL AND site = ? AND is_bot = 0
+     WHERE created_at >= datetime('now', '-5 minutes') AND path IS NOT NULL AND site = ? AND excluded_reason IS NULL
      GROUP BY path ORDER BY viewers DESC LIMIT 10`
   ).all(site);
 
@@ -764,7 +808,7 @@ app.get("/api/admin/analytics/live", (c) => {
     `SELECT COALESCE(NULLIF(utm_source,''), NULLIF(referrer_domain,''), 'Direct') as source,
             COUNT(DISTINCT session_id) as viewers
      FROM analytics_events
-     WHERE created_at >= datetime('now', '-5 minutes') AND site = ? AND is_bot = 0
+     WHERE created_at >= datetime('now', '-5 minutes') AND site = ? AND excluded_reason IS NULL
      GROUP BY source ORDER BY viewers DESC LIMIT 10`
   ).all(site);
 
@@ -792,7 +836,7 @@ app.get("/api/admin/analytics/sources", (c) => {
             COUNT(DISTINCT CASE WHEN path LIKE '/jobs/%' AND path != '/jobs' THEN session_id END) as job_viewers
      FROM analytics_events
      WHERE event_type = 'pageview' AND created_at >= ${since}
-       AND ${dim} IS NOT NULL AND ${dim} != '' AND site = ? AND is_bot = 0
+       AND ${dim} IS NOT NULL AND ${dim} != '' AND site = ? AND excluded_reason IS NULL
      GROUP BY key ORDER BY visitors DESC LIMIT 50`
   ).all(site);
 
@@ -809,13 +853,13 @@ app.get("/api/admin/analytics/funnel", (c) => {
   const site = parseSite(c.req.query("site"));
 
   const visitedRow = db.prepare(
-    `SELECT COUNT(DISTINCT session_id) as visited FROM analytics_events WHERE created_at >= ${since} AND site = ? AND is_bot = 0`
+    `SELECT COUNT(DISTINCT session_id) as visited FROM analytics_events WHERE created_at >= ${since} AND site = ? AND excluded_reason IS NULL`
   ).get(site) as { visited: number };
 
   const jobViewedRow = db.prepare(
     `SELECT COUNT(DISTINCT session_id) as job_viewed
      FROM analytics_events
-     WHERE path LIKE '/jobs/%' AND path != '/jobs' AND created_at >= ${since} AND site = ? AND is_bot = 0`
+     WHERE path LIKE '/jobs/%' AND path != '/jobs' AND created_at >= ${since} AND site = ? AND excluded_reason IS NULL`
   ).get(site) as { job_viewed: number };
 
   // "leads" and "applications" are tdj's driver-recruitment tables — they
@@ -845,7 +889,7 @@ app.get("/api/admin/analytics/funnel", (c) => {
     `SELECT COALESCE(NULLIF(utm_source,''), NULLIF(referrer_domain,''), 'Direct') as channel,
             COUNT(DISTINCT session_id) as visited,
             COUNT(DISTINCT CASE WHEN path LIKE '/jobs/%' AND path != '/jobs' THEN session_id END) as jobViewed
-     FROM analytics_events WHERE created_at >= ${since} AND site = ? AND is_bot = 0
+     FROM analytics_events WHERE created_at >= ${since} AND site = ? AND excluded_reason IS NULL
      GROUP BY channel ORDER BY visited DESC LIMIT 10`
   ).all(site).map((r: any) => ({ ...r, leads: 0 }));
 
@@ -873,7 +917,7 @@ app.get("/api/admin/analytics/goals", (c) => {
 
   const totalsRow = db.prepare(
     `SELECT COUNT(DISTINCT session_id) as visitors, COUNT(*) as visits
-     FROM analytics_events WHERE created_at >= ${since} AND is_bot = 0${siteFilter}`
+     FROM analytics_events WHERE created_at >= ${since} AND excluded_reason IS NULL${siteFilter}`
   ).get(...siteParams) as { visitors: number; visits: number };
 
   const rows = db.prepare(
@@ -881,7 +925,7 @@ app.get("/api/admin/analytics/goals", (c) => {
             COUNT(DISTINCT session_id) as visitors,
             COUNT(*) as visits
      FROM analytics_events
-     WHERE created_at >= ${since} AND event_type IS NOT NULL AND event_type != '' AND is_bot = 0${siteFilter}
+     WHERE created_at >= ${since} AND event_type IS NOT NULL AND event_type != '' AND excluded_reason IS NULL${siteFilter}
      GROUP BY event_type ORDER BY visitors DESC LIMIT 50`
   ).all(...siteParams);
 
@@ -911,7 +955,7 @@ app.get("/api/admin/analytics/map", (c) => {
             COUNT(DISTINCT session_id) as visitors,
             COUNT(*) as visits
      FROM analytics_events
-     WHERE created_at >= ${since} AND country IS NOT NULL AND country != '' AND is_bot = 0${siteFilter}
+     WHERE created_at >= ${since} AND country IS NOT NULL AND country != '' AND excluded_reason IS NULL${siteFilter}
      GROUP BY country ORDER BY visitors DESC LIMIT 50`
   ).all(...siteParams);
 
@@ -920,14 +964,14 @@ app.get("/api/admin/analytics/map", (c) => {
             COUNT(DISTINCT session_id) as visitors,
             COUNT(*) as visits
      FROM analytics_events
-     WHERE created_at >= ${since} AND city IS NOT NULL AND city != '' AND is_bot = 0${siteFilter}
+     WHERE created_at >= ${since} AND city IS NOT NULL AND city != '' AND excluded_reason IS NULL${siteFilter}
      GROUP BY country, city ORDER BY visitors DESC LIMIT 100`
   ).all(...siteParams);
 
   const unknownRow = db.prepare(
     `SELECT COUNT(DISTINCT session_id) as visitors
      FROM analytics_events
-     WHERE created_at >= ${since} AND (country IS NULL OR country = '') AND is_bot = 0${siteFilter}`
+     WHERE created_at >= ${since} AND (country IS NULL OR country = '') AND excluded_reason IS NULL${siteFilter}`
   ).get(...siteParams) as { visitors: number };
 
   return c.json({ countries, cities, unknownVisitors: unknownRow.visitors ?? 0 });
@@ -952,7 +996,7 @@ app.get("/api/admin/analytics/sessions", (c) => {
             MAX(utm_source) as utm_source,
             MAX(user_agent) as user_agent
      FROM analytics_events
-     WHERE created_at >= ${since} AND session_id IS NOT NULL AND site = ? AND is_bot = 0
+     WHERE created_at >= ${since} AND session_id IS NOT NULL AND site = ? AND excluded_reason IS NULL
      GROUP BY session_id
      ORDER BY last_seen DESC LIMIT 200`
   ).all(site);

@@ -368,6 +368,12 @@ const migrations = [
   `ALTER TABLE applications ADD COLUMN preferred_equipment TEXT`,
   `ALTER TABLE applications ADD COLUMN home_time_preference TEXT`,
   `ALTER TABLE applications ADD COLUMN min_pay_expectation TEXT`,
+  // The admin's Applications tab updates both of these (status change, "Add
+  // Note") but neither column existed, so every such update was silently
+  // dropped by the generic PATCH route's column allowlist (see server/index.ts
+  // checkColumn) — it 400'd and the client never checked the response.
+  `ALTER TABLE applications ADD COLUMN notes TEXT`,
+  `ALTER TABLE applications ADD COLUMN updated_at TEXT`,
   `ALTER TABLE blog_posts ADD COLUMN featured INTEGER DEFAULT 0`,
   `ALTER TABLE blog_posts ADD COLUMN meta_description TEXT`,
   // Profile columns — may be missing in older production databases

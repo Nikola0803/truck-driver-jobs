@@ -1164,6 +1164,103 @@ app.post("/api/business/contact", async (c) => {
 });
 
 /**
+ * GET /api/fmcsa/carrier/:dotNumber — public, unauthenticated. Looks up a
+ * carrier's real public safety record from FMCSA's QCMobile API, for the
+ * eld/Sentry marketing site's Safety Score Checker (which previously
+ * generated entirely fake data client-side — see SafetyScoreChecker.tsx).
+ * FMCSA_WEBKEY must stay server-side: it's free but tied to a login.gov
+ * identity, so it never goes in eld's static bundle.
+ *
+ * Returns only what FMCSA actually returns: carrier identity/status from
+ * /carriers/:dot, and per-BASIC percentiles + violation counts from
+ * /carriers/:dot/basics. Never invents a score, dollar figure, or specific
+ * violation — FMCSA's API doesn't return itemized violations or fines, only
+ * percentiles and counts per BASIC category, so the frontend must not
+ * present more than that as real.
+ */
+const fmcsaRateLimit = new Map<string, { count: number; windowStart: number }>();
+const FMCSA_RATE_LIMIT_WINDOW_MS = 60_000;
+const FMCSA_RATE_LIMIT_MAX = 10;
+
+function fmcsaRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const entry = fmcsaRateLimit.get(ip);
+  if (!entry || now - entry.windowStart > FMCSA_RATE_LIMIT_WINDOW_MS) {
+    fmcsaRateLimit.set(ip, { count: 1, windowStart: now });
+    return false;
+  }
+  entry.count += 1;
+  return entry.count > FMCSA_RATE_LIMIT_MAX;
+}
+
+app.get("/api/fmcsa/carrier/:dotNumber", async (c) => {
+  const webKey = process.env.FMCSA_WEBKEY;
+  if (!webKey) {
+    return c.json({ message: "FMCSA lookup is not configured yet" }, 503);
+  }
+
+  const dotNumber = c.req.param("dotNumber");
+  if (!/^\d{5,8}$/.test(dotNumber)) {
+    return c.json({ message: "Enter a valid USDOT number (5-8 digits)" }, 400);
+  }
+
+  const ip = c.req.header("x-forwarded-client-ip") || c.req.header("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  if (fmcsaRateLimited(ip)) {
+    return c.json({ message: "Too many lookups — try again in a minute" }, 429);
+  }
+
+  try {
+    const base = "https://mobile.fmcsa.dot.gov/qc/services/carriers";
+    const [carrierRes, basicsRes] = await Promise.all([
+      fetch(`${base}/${dotNumber}?webKey=${encodeURIComponent(webKey)}`, { signal: AbortSignal.timeout(8000) }),
+      fetch(`${base}/${dotNumber}/basics?webKey=${encodeURIComponent(webKey)}`, { signal: AbortSignal.timeout(8000) }),
+    ]);
+
+    if (carrierRes.status === 404) {
+      return c.json({ message: "No carrier found for that USDOT number" }, 404);
+    }
+    if (!carrierRes.ok) {
+      return c.json({ message: "FMCSA lookup failed" }, 502);
+    }
+
+    const carrierJson: any = await carrierRes.json();
+    const carrier = carrierJson?.content?.carrier ?? carrierJson?.content ?? carrierJson;
+
+    let basics: any[] = [];
+    if (basicsRes.ok) {
+      const basicsJson: any = await basicsRes.json();
+      const rawBasics = basicsJson?.content ?? [];
+      basics = (Array.isArray(rawBasics) ? rawBasics : []).map((b: any) => ({
+        basicId: b.basicId ?? null,
+        basicDesc: b.basicDesc ?? b.basicShortDesc ?? null,
+        percentile: b.percentile ?? null,
+        totalViolation: b.totalViolation ?? null,
+        totalInspectionWithViolation: b.totalInspectionWithViolation ?? null,
+        exceedsThreshold: b.rdDeficient === "Y" || b.rdsvDeficient === "Y" || b.svDeficient === "Y",
+      }));
+    }
+    // basics endpoint failing (non-404) isn't fatal — show identity/status
+    // with an empty basics list rather than failing the whole lookup.
+
+    return c.json({
+      dotNumber,
+      legalName: carrier?.legalName ?? null,
+      dbaName: carrier?.dbaName ?? null,
+      allowToOperate: carrier?.allowToOperate ?? null,
+      outOfService: carrier?.outOfService ?? null,
+      statusCity: carrier?.phyCity ?? null,
+      statusState: carrier?.phyState ?? null,
+      basics,
+      source: "FMCSA QCMobile API",
+      retrievedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    console.error("FMCSA lookup error:", err);
+    return c.json({ message: "FMCSA is unavailable right now — try again shortly" }, 502);
+  }
+});
+
+/**
  * GET /api/admin/business/contacts/:id/visits — admin-only. The analytics
  * session history for the browser session that submitted this enquiry (if
  * any — manually-added contacts, and enquiries submitted before this column

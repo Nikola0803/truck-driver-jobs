@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link } from "react-router-dom";
+import { useActiveSite } from "@/hooks/useActiveSite";
+import EldSeoPanel from "./components/EldSeoPanel";
 
 const STATE_PAGES = [
   { slug: "texas",          label: "Texas",          abbr: "TX" },
@@ -38,6 +40,16 @@ interface PageStat {
 }
 
 export default function SeoPages() {
+  const { site } = useActiveSite();
+  if (site === "eld") return <EldSeoPanel />;
+  return <TdjSeoPages />;
+}
+
+// truckdriverjobs.co's own "SEO Pages" view: its programmatic job-landing
+// pages (by state/equipment), driven by live job counts — a different
+// concept from fleetsentry.co's per-page metadata editor above, since tdj
+// has no hand-authored static marketing pages like that to manage here.
+function TdjSeoPages() {
   const [stats, setStats] = useState<PageStat[]>([]);
   const [loading, setLoading] = useState(true);
   const [totalJobs, setTotalJobs] = useState(0);

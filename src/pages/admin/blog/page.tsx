@@ -1,8 +1,10 @@
 import { useState, useEffect, useCallback } from "react";
 import { db } from "@/lib/db";
+import { useActiveSite, SITE_LABELS } from "@/hooks/useActiveSite";
 import BlogPostFormModal from "./components/BlogPostFormModal";
 
 export default function BlogManager() {
+  const { site } = useActiveSite();
   const [posts, setPosts] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
@@ -69,11 +71,11 @@ export default function BlogManager() {
 
   const loadPosts = useCallback(() => {
     setLoading(true);
-    db.from("blog_posts").select("*").order("published_at", { ascending: false }).then(({ data }) => {
+    db.from("blog_posts").select("*").eq("site", site).order("published_at", { ascending: false }).then(({ data }) => {
       setPosts(data ?? []);
       setLoading(false);
     });
-  }, []);
+  }, [site]);
 
   useEffect(() => { loadPosts(); }, [loadPosts]);
 
@@ -117,16 +119,18 @@ export default function BlogManager() {
     <div className="p-6 md:p-8">
       <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="font-heading text-2xl font-bold text-foreground-950">Blog Posts</h1>
-          <p className="mt-1 text-sm text-foreground-600">{posts.length} articles. Manage your content for SEO and driver engagement.</p>
+          <h1 className="font-heading text-2xl font-bold text-foreground-950">Blog Posts · {SITE_LABELS[site]}</h1>
+          <p className="mt-1 text-sm text-foreground-600">{posts.length} articles. Manage your content for SEO and {site === "tdj" ? "driver" : "fleet"} engagement.</p>
         </div>
         <div className="flex items-center gap-2">
-          <button
-            onClick={() => { setShowAiPanel(!showAiPanel); setAiPreview(null); setAiError(""); }}
-            className="flex items-center gap-2 rounded-lg border border-brand-orange bg-brand-orange-light px-4 py-2.5 text-sm font-bold text-brand-orange transition-colors hover:bg-brand-orange hover:text-white whitespace-nowrap"
-          >
-            <i className="ri-sparkling-2-line" /> Generate with AI
-          </button>
+          {site === "tdj" && (
+            <button
+              onClick={() => { setShowAiPanel(!showAiPanel); setAiPreview(null); setAiError(""); }}
+              className="flex items-center gap-2 rounded-lg border border-brand-orange bg-brand-orange-light px-4 py-2.5 text-sm font-bold text-brand-orange transition-colors hover:bg-brand-orange hover:text-white whitespace-nowrap"
+            >
+              <i className="ri-sparkling-2-line" /> Generate with AI
+            </button>
+          )}
           <button
             onClick={handleNew}
             className="rounded-lg bg-accent-500 px-4 py-2.5 text-sm font-bold text-white transition-colors hover:bg-accent-600 whitespace-nowrap"
@@ -136,8 +140,8 @@ export default function BlogManager() {
         </div>
       </div>
 
-      {/* AI Generation Panel */}
-      {showAiPanel && (
+      {/* AI Generation Panel — the prompt is written for truckdriverjobs.co, so this is tdj-only for now */}
+      {showAiPanel && site === "tdj" && (
         <div className="mb-6 rounded-xl border border-brand-orange/30 bg-brand-orange-light/20 p-5">
           <div className="mb-4 flex items-center gap-2">
             <i className="ri-sparkling-2-line text-brand-orange text-lg" />
@@ -306,6 +310,7 @@ export default function BlogManager() {
       {showForm && (
         <BlogPostFormModal
           post={editingPost}
+          defaultSite={site}
           onClose={() => { setShowForm(false); setEditingPost(null); }}
           onSave={() => { setShowForm(false); setEditingPost(null); loadPosts(); }}
         />

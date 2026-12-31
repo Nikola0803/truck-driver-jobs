@@ -75,6 +75,7 @@ export default function MatchPage() {
   const [loadingStep, setLoadingStep] = useState(0);
   const [matches, setMatches] = useState<MatchResult[]>([]);
   const [leadId, setLeadId] = useState<number | null>(null);
+  const [leadToken, setLeadToken] = useState<string | null>(null);
 
   // Results state
   const [selectedJobIds, setSelectedJobIds] = useState<Set<number>>(new Set());
@@ -118,7 +119,7 @@ export default function MatchPage() {
 
     const minDelay = new Promise<void>((r) => setTimeout(r, LOADING_STEPS.length * 850 + 700));
 
-    let result = { matches: [] as MatchResult[], leadId: null as number | null };
+    let result = { matches: [] as MatchResult[], leadId: null as number | null, leadToken: null as string | null };
     try {
       const res = await fetch("/api/match", {
         method: "POST",
@@ -137,6 +138,7 @@ export default function MatchPage() {
 
     setMatches(result.matches ?? []);
     setLeadId(result.leadId ?? null);
+    setLeadToken(result.leadToken ?? null);
     setSelectedJobIds(new Set((result.matches ?? []).map((m: MatchResult) => m.job.id as number)));
     setStep("results");
   }
@@ -149,7 +151,7 @@ export default function MatchPage() {
       const res = await fetch(`/api/leads/${leadId}/apply`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jobIds: Array.from(selectedJobIds) }),
+        body: JSON.stringify({ jobIds: Array.from(selectedJobIds), leadToken }),
       });
       if (!res.ok) throw new Error();
       setStep("success");

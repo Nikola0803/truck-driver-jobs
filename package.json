@@ -11,6 +11,7 @@
     "dev:client": "vite",
     "dev:server": "tsx watch server/index.ts",
     "db:seed": "tsx server/seed.ts",
+    "user:set-password": "tsx server/setPassword.ts",
     "db:seed-directory": "tsx server/seedServiceProviders.ts",
     "db:recategorize-jobs": "tsx server/recategorizeJobs.ts",
     "db:estimate-bot-traffic": "tsx server/backfillBotFlag.ts",

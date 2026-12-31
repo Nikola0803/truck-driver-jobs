@@ -9,7 +9,7 @@ import bcrypt from "bcryptjs";
 import geoip from "geoip-lite";
 import { randomUUID } from "node:crypto";
 import { db, parseRow, stringifyRow, FK_MAP } from "./db.js";
-import { signToken, verifyToken, extractToken } from "./auth.js";
+import { signToken, verifyToken, extractToken, signValue, checkSignedValue, isPublicPassword } from "./auth.js";
 import { CARRIERS } from "./scrapers/carriers.js";
 import { scrapeCarrier } from "./scrapers/runner.js";
 import { fetchAdzunaJobs } from "./scrapers/adzuna.js";
@@ -165,6 +165,7 @@ const upsertAdminIp = db.prepare(
 );
 
 function requireAdmin(c: any) {
+  if ((c as any).adminOk) return null; // already checked by the /api/admin/* guard
   const user = (c as any).user;
   if (!user) return c.json({ message: "Unauthorized" }, 401);
   const row = db.prepare("SELECT is_admin FROM profiles WHERE id = ?").get(user.sub) as any;
@@ -181,7 +182,35 @@ function requireAdmin(c: any) {
   const ip = getClientIp(c);
   if (ip) { try { upsertAdminIp.run(ipMatchKey(ip)); } catch { /* best-effort */ } }
 
+  (c as any).adminOk = true;
   return null;
+}
+
+// Every /api/admin/* route needs an admin, even one whose handler forgets to
+// call requireAdmin (the scrape debug route did).
+app.use("/api/admin/*", async (c, next) => {
+  const denied = requireAdmin(c);
+  if (denied) return denied;
+  await next();
+});
+
+// ── Login throttle ───────────────────────────────────────────────────────
+// In-memory: at most 10 failed logins per IP (and per email) in 15 minutes.
+const FAILED_LOGIN_WINDOW_MS = 15 * 60_000;
+const FAILED_LOGIN_LIMIT = 10;
+const failedLogins = new Map<string, number[]>();
+
+function recentFailures(key: string): number {
+  const now = Date.now();
+  const list = (failedLogins.get(key) ?? []).filter((t) => now - t < FAILED_LOGIN_WINDOW_MS);
+  if (list.length) failedLogins.set(key, list); else failedLogins.delete(key);
+  return list.length;
+}
+
+function noteFailedLogin(...keys: string[]) {
+  const now = Date.now();
+  for (const k of keys) failedLogins.set(k, [...(failedLogins.get(k) ?? []), now]);
+  if (failedLogins.size > 10_000) failedLogins.clear(); // crude memory cap
 }
 
 // ────────────────────────────────────────────────────────────────────────
@@ -247,11 +276,26 @@ app.post("/api/auth/login", async (c) => {
   const body = await c.req.json().catch(() => null);
   if (!body?.email || !body?.password) return c.json({ message: "email and password required" }, 400);
 
-  const row = db.prepare("SELECT u.*, p.is_admin FROM users u LEFT JOIN profiles p ON p.id = u.id WHERE u.email = ?").get(body.email.toLowerCase()) as any;
-  if (!row) return c.json({ message: "Invalid email or password" }, 401);
+  const email = String(body.email).toLowerCase().trim();
+  const ipKey = `ip:${getClientIp(c) ?? "unknown"}`;
+  const emailKey = `email:${email}`;
+  if (recentFailures(ipKey) >= FAILED_LOGIN_LIMIT || recentFailures(emailKey) >= FAILED_LOGIN_LIMIT) {
+    return c.json({ message: "Too many failed sign-ins. Try again in 15 minutes." }, 429);
+  }
 
-  const valid = await bcrypt.compare(body.password, row.password_hash);
-  if (!valid) return c.json({ message: "Invalid email or password" }, 401);
+  const row = db.prepare("SELECT u.*, p.is_admin FROM users u LEFT JOIN profiles p ON p.id = u.id WHERE u.email = ?").get(email) as any;
+  if (!row) { noteFailedLogin(ipKey, emailKey); return c.json({ message: "Invalid email or password" }, 401); }
+
+  const valid = await bcrypt.compare(String(body.password), row.password_hash);
+  if (!valid) { noteFailedLogin(ipKey, emailKey); return c.json({ message: "Invalid email or password" }, 401); }
+
+  // The old seed password is published in the repo, so it can't sign anyone in.
+  if (isPublicPassword(String(body.password))) {
+    console.warn(`[auth] refused a login with the published default password for ${email}`);
+    return c.json({
+      message: "This password is no longer accepted. Set a new one on the server with: npm run user:set-password -- " + email,
+    }, 403);
+  }
 
   const token = signToken({ sub: row.id, email: row.email, is_admin: !!row.is_admin });
   const user = { id: row.id, email: row.email, created_at: row.created_at, is_admin: !!row.is_admin };
@@ -1466,14 +1510,21 @@ app.post("/api/match", async (c) => {
       reason: reasons[i] ?? "",
     })),
     leadId,
+    // Proves the browser that got these matches is the one finishing the
+    // application, so nobody can mark another driver's lead as applied.
+    leadToken: leadId ? signValue("lead", String(leadId)) : null,
   });
 });
 
 /** PATCH /api/leads/:id/apply — record which jobs the driver applied to + fire emails */
 app.patch("/api/leads/:id/apply", async (c) => {
   const id = Number(c.req.param("id"));
-  const { jobIds } = await c.req.json().catch(() => ({ jobIds: [] }));
+  const body = await c.req.json().catch(() => ({})) as any;
   if (!id) return c.json({ message: "Invalid lead id" }, 400);
+  if (!checkSignedValue("lead", String(id), body.leadToken)) return c.json({ message: "Forbidden" }, 403);
+  const jobIds: number[] = Array.isArray(body.jobIds)
+    ? body.jobIds.map(Number).filter((n: number) => Number.isInteger(n) && n > 0).slice(0, 50)
+    : [];
 
   // Fetch lead for email context
   const lead = db.prepare("SELECT * FROM leads WHERE id = ?").get(id) as any;
@@ -1857,7 +1908,7 @@ app.get("/api/admin/scrape/debug", async (c) => {
       const raw = await r.json();
       results.adzuna = { status: r.status, count: raw?.results?.length ?? 0, total: raw?.count, first: raw?.results?.[0]?.title ?? null, error: raw?.error ?? null };
     } else {
-      results.adzuna = { error: "keys missing", ADZUNA_APP_ID: appId, ADZUNA_APP_KEY: appKey };
+      results.adzuna = { error: "keys missing", ADZUNA_APP_ID_set: !!appId, ADZUNA_APP_KEY_set: !!appKey };
     }
   } catch (e: any) { results.adzuna = { error: e.message }; }
 
@@ -2698,11 +2749,29 @@ app.post("/api/job-alerts/subscribe", async (c) => {
   }
 });
 
-app.delete("/api/job-alerts/unsubscribe", (c) => {
+// The link in alert emails is a plain GET, so serve both. Either way the
+// signed token must match the email, so nobody can unsubscribe someone else.
+function unsubscribeAlerts(c: any) {
   const email = (c.req.query("email") ?? "").toLowerCase().trim();
-  if (!email) return c.json({ message: "email required" }, 400);
+  if (!email) return { status: 400 as const, message: "email required" };
+  if (!checkSignedValue("unsub", email, c.req.query("token"))) return { status: 403 as const, message: "This unsubscribe link is not valid." };
   db.prepare("DELETE FROM job_alerts WHERE email = ?").run(email);
-  return c.json({ ok: true });
+  return { status: 200 as const, message: "You're unsubscribed from TruckDriverJobs.co job alerts." };
+}
+
+app.delete("/api/job-alerts/unsubscribe", (c) => {
+  const r = unsubscribeAlerts(c);
+  return r.status === 200 ? c.json({ ok: true }) : c.json({ message: r.message }, r.status);
+});
+
+app.get("/api/job-alerts/unsubscribe", (c) => {
+  const r = unsubscribeAlerts(c);
+  return c.html(
+    `<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex"><title>Job alerts</title>` +
+    `<body style="font-family:system-ui,sans-serif;max-width:480px;margin:80px auto;padding:0 16px;color:#111">` +
+    `<p>${r.message}</p><p><a href="https://truckdriverjobs.co/">Back to TruckDriverJobs.co</a></p></body>`,
+    r.status,
+  );
 });
 
 // ── Nightly job alert matching — 09:30 UTC ───────────────────────────────
@@ -2765,7 +2834,7 @@ registerScheduledTask({
         </p>
         <p style="margin-top:32px;font-size:11px;color:#9ca3af;">
           You're receiving this because you subscribed to job alerts at truckdriverjobs.co.<br>
-          <a href="${DOMAIN}/api/job-alerts/unsubscribe?email=${encodeURIComponent(alert.email)}" style="color:#9ca3af;">Unsubscribe</a>
+          <a href="${DOMAIN}/api/job-alerts/unsubscribe?email=${encodeURIComponent(alert.email)}&token=${signValue("unsub", String(alert.email).toLowerCase().trim())}" style="color:#9ca3af;">Unsubscribe</a>
         </p>
       </body></html>`;
 
@@ -2938,7 +3007,7 @@ function injectSeoIntoHtml(html: string, patches: {
   ogImage?: string;
   bodyContent?: string; // raw HTML injected into <body> before the React root
 }): string {
-  const esc = (s: string) => s.replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const escHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   const desc = esc(patches.description.slice(0, 160));
   const title = esc(patches.title);
@@ -2950,24 +3019,29 @@ function injectSeoIntoHtml(html: string, patches: {
     ? `<meta property="og:image" content="${esc(patches.ogImage)}" />\n<meta name="twitter:image" content="${esc(patches.ogImage)}" />\n`
     : "";
 
-  let result = html
-    .replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`)
-    .replace(/(<meta name="description" content=")[^"]*(")/,  `$1${desc}$2`)
-    .replace(/(<link rel="canonical" href=")[^"]*(")/,        `$1${canonical}$2`)
-    .replace(/(<meta property="og:title" content=")[^"]*(")/,       `$1${title}$2`)
-    .replace(/(<meta property="og:description" content=")[^"]*(")/,  `$1${desc}$2`)
-    .replace(/(<meta property="og:url" content=")[^"]*(")/,          `$1${canonical}$2`)
-    .replace(/(<meta name="twitter:title" content=")[^"]*(")/,       `$1${title}$2`)
-    .replace(/(<meta name="twitter:description" content=")[^"]*(")/,  `$1${desc}$2`)
-    .replace("</head>", `${imageTags}${ldScript}\n</head>`);
+  // Function replacers: a "$" in a job title or pay ("$1,500/week") must be
+  // inserted as text, not read as a "$1" back-reference.
+  const setAttr = (re: RegExp, value: string) => (h: string) => h.replace(re, (_m, a, b) => `${a}${value}${b}`);
+  let result = [
+    (h: string) => h.replace(/<title>[^<]*<\/title>/, () => `<title>${title}</title>`),
+    setAttr(/(<meta name="description" content=")[^"]*(")/, desc),
+    setAttr(/(<link rel="canonical" href=")[^"]*(")/, esc(canonical)),
+    setAttr(/(<meta property="og:title" content=")[^"]*(")/, title),
+    setAttr(/(<meta property="og:description" content=")[^"]*(")/, desc),
+    setAttr(/(<meta property="og:url" content=")[^"]*(")/, esc(canonical)),
+    setAttr(/(<meta name="twitter:title" content=")[^"]*(")/, title),
+    setAttr(/(<meta name="twitter:description" content=")[^"]*(")/, desc),
+    (h: string) => h.replace("</head>", () => `${imageTags}${ldScript}\n</head>`),
+  ].reduce((h, step) => step(h), html);
 
   // Inject crawlable body content right after <body> tag.
   // Styled visually hidden so it doesn't flash before React hydrates,
   // but fully readable by crawlers (NOT display:none — Google ignores that).
   if (patches.bodyContent) {
+    const bodyContent = patches.bodyContent;
     result = result.replace(
       /<body([^>]*)>/,
-      `<body$1><div id="ssr-content" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;">${patches.bodyContent}</div>`
+      (_m, attrs) => `<body${attrs}><div id="ssr-content" style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;">${bodyContent}</div>`
     );
   }
 
@@ -2979,7 +3053,7 @@ function injectSeoIntoHtml(html: string, patches: {
 
 // Replace the shell's robots meta instead of appending a second one.
 const setRobots = (html: string, content: string) =>
-  html.replace(/<meta name="robots" content="[^"]*"\s*\/?>/, `<meta name="robots" content="${content}" />`);
+  html.replace(/<meta name="robots" content="[^"]*"\s*\/?>/, () => `<meta name="robots" content="${content}" />`);
 
 if (existsSync(STATIC_DIR)) {
   // Job detail pages — inject SEO before serving SPA shell

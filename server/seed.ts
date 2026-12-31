@@ -9,21 +9,25 @@ import { db, stringifyRow } from "./db.js";
 import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import { seedBlogPosts } from "./seeds/blog-posts.js";
+import { isPublicPassword } from "./auth.js";
 
 // ── Admin user ────────────────────────────────────────────────────────────
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL ?? "admin@truckdriverjobs.co";
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "TDJadmin2026!";
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "";
 
 const existing = db.prepare("SELECT id FROM users WHERE email = ?").get(ADMIN_EMAIL);
-if (!existing) {
+if (existing) {
+  console.log(`ℹ️  Admin user already exists: ${ADMIN_EMAIL}`);
+} else if (ADMIN_PASSWORD.length < 12 || isPublicPassword(ADMIN_PASSWORD)) {
+  // No default password any more: the old one is published in this repo.
+  console.log("⚠️  Admin user NOT created: set ADMIN_PASSWORD (12+ characters, not the old default) and run again.");
+} else {
   const id = randomUUID();
   const password_hash = await bcrypt.hash(ADMIN_PASSWORD, 10);
   db.prepare("INSERT INTO users (id, email, password_hash) VALUES (?, ?, ?)").run(id, ADMIN_EMAIL, password_hash);
   db.prepare("INSERT INTO profiles (id, full_name, is_admin) VALUES (?, ?, 1)").run(id, "Admin");
   console.log(`✅ Admin user created: ${ADMIN_EMAIL}`);
-} else {
-  console.log(`ℹ️  Admin user already exists: ${ADMIN_EMAIL}`);
 }
 
 // ── Seed jobs ─────────────────────────────────────────────────────────────
